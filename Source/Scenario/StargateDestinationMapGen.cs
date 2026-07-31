@@ -1,8 +1,9 @@
 // ==== Source/Scenario/StargateDestinationMapGen.cs ====
+
 using RimWorld;
 using Verse;
 
-namespace BetterRimworlds.Stargate;
+namespace BetterRimworlds.Stargate.Scenario;
 
 public static partial class StargateDestinationMapGen
 {
@@ -25,11 +26,11 @@ public static partial class StargateDestinationMapGen
        switch (tileDescription)
        {
            case "Ocean":
-               GenerateOceanSurroundings(map);
+               StargateDestinationMapGen.GenerateOceanSurroundings(map);
                break;
 
            case "Impassable":
-               GenerateImpassableSurroundings(map);
+               StargateDestinationMapGen.GenerateImpassableSurroundings(map);
                break;
        }
    }
@@ -49,7 +50,7 @@ public static partial class StargateDestinationMapGen
        );
 
        TerrainDef richSoil;
-       #if RIMWORLD12
+       #if RIMWORLD12 || RIMWORLD13
        richSoil = DefDatabase<TerrainDef>.GetNamed("SoilRich");
        #else
        richSoil = TerrainDefOf.SoilRich;
