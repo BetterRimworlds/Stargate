@@ -172,8 +172,16 @@ namespace BetterRimworlds.Stargate.Services
 
         private static Pawn FindExistingMissingRecord(StargateRelation relationship)
         {
+            // Anchor reuse on each snapshot's saved ID. Two multiverse copies can
+            // share a name, gender and kind, so a name-only lookup would return
+            // the same dead placeholder for both records and collapse distinct
+            // relationship targets into a single pawn during rebuild. ID plus the
+            // SnapshotMatches identity check mirrors how ClearExistingWorldPawn
+            // distinguishes a genuine returning traveler from an unrelated pawn
+            // that merely reused a numeric ID.
             return Find.WorldPawns.AllPawnsDead.FirstOrDefault(p =>
                 p != null
+                && p.thingIDNumber == relationship.pawnID
                 && p.Faction == null
                 && p.kindDef == PawnKindDefOf.Colonist
                 && p.relations?.everSeenByPlayer == true
