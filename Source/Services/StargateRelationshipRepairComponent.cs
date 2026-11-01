@@ -9,7 +9,8 @@ namespace BetterRimworlds.Stargate.Services
     /// snapshots as the source of truth.
     public class StargateRelationshipRepairComponent : GameComponent
     {
-        private const int CurrentRepairVersion = 1;
+        // Version 2 adds ghost world-pawn cleanup before relationship rebuild.
+        private const int CurrentRepairVersion = 2;
 
         private int repairVersion = 0;
 
@@ -27,6 +28,14 @@ namespace BetterRimworlds.Stargate.Services
         public override void LoadedGame()
         {
             base.LoadedGame();
+
+            // Ghost detection is cheap and should run on every load, not only
+            // once when a repair version is introduced.
+            StargatePawnService.RemoveGhostWorldPawns();
+
+            // A destroyed dead-list record reports as Missing until its health
+            // state says Dead. This is safe to repeat on every load.
+            StargatePawnService.MarkDestroyedWorldPawnsDead();
 
             if (repairVersion >= CurrentRepairVersion)
             {

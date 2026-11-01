@@ -15,11 +15,17 @@ namespace BetterRimworlds.Stargate.Services
             // tracked as a world pawn, and its GateTravelerImplant snapshot is the
             // only place its relationships survive a cross-world trip.
             return PawnsFinder.All_AliveOrDead
-                .Where(pawn => pawn != null && !pawn.Dead);
+                .Where(pawn => pawn != null && !pawn.Dead && !pawn.Destroyed);
         }
 
         public static void RebuildRelationships()
         {
+            // Remove duplicate dead world-pawn records before resolving
+            // snapshots. Their relationships are merged into the live pawns
+            // first, so the normal rebuild below can restore anything that was
+            // only stored on the ghost.
+            RemoveGhostWorldPawns();
+
             var implantDef = HediffDef.Named("GateTravelerImplant");
             var alivePawns = GetAllAlivePawns().ToList();
             ILookup<int, Pawn> alivePawnsById = alivePawns.ToLookup(pawn => pawn.thingIDNumber);
@@ -304,6 +310,287 @@ namespace BetterRimworlds.Stargate.Services
             return incomingName.Equals(existingName);
         }
 
+        private static GateTravelerImplant GetGateTravelerImplant(Pawn pawn)
+        {
+            if (pawn?.health?.hediffSet?.hediffs == null)
+            {
+                return null;
+            }
+
+            return pawn.health.hediffSet.hediffs.OfType<GateTravelerImplant>().FirstOrDefault();
+        }
+
+        private static bool BackstoriesMatch(Pawn first, Pawn second)
+        {
+            if (first?.story == null || second?.story == null)
+            {
+                return first?.story == second?.story;
+            }
+
+#if RIMWORLD12 || RIMWORLD13
+            return first.story.childhood == second.story.childhood
+                && first.story.adulthood == second.story.adulthood;
+#else
+            return first.story.Childhood == second.story.Childhood
+                && first.story.Adulthood == second.story.Adulthood;
+#endif
+        }
+
+        /// A dead world-pawn record can also be Destroyed: older builds removed
+        /// a ghost by destroying it, which leaves it in WorldPawns.AllPawnsDead
+        /// but without the Dead health state. Treat both states as a record of
+        /// a pawn that is no longer alive.
+        private static bool IsDeadWorldPawnRecord(Pawn pawn)
+        {
+            return pawn != null && (pawn.Dead || pawn.Destroyed);
+        }
+
+        /// A ghost is a dead world-pawn record for a pawn that is currently
+        /// alive. Only records that carry the GateTravelerImplant marker are
+        /// considered, so a genuinely dead colonist with the same name is kept.
+        private static bool IsGhostRecordFor(Pawn live, Pawn dead)
+        {
+            if (live == null || dead == null || live == dead
+                || live.Dead || live.Destroyed || !IsDeadWorldPawnRecord(dead))
+            {
+                return false;
+            }
+
+            if (!IsSamePawnRecord(live, dead))
+            {
+                return false;
+            }
+
+            if (live.Faction != dead.Faction || live.kindDef != dead.kindDef)
+            {
+                return false;
+            }
+
+            if (!BackstoriesMatch(live, dead))
+            {
+                return false;
+            }
+
+            return GetGateTravelerImplant(dead) != null;
+        }
+
+        private static Pawn FindUniqueGhostWorldPawn(Pawn pawn)
+        {
+            Pawn found = null;
+            int matchCount = 0;
+
+            foreach (Pawn dead in Find.WorldPawns.AllPawnsDead)
+            {
+                if (!IsGhostRecordFor(pawn, dead)
+                    || Find.WorldPawns.ForcefullyKeptPawns.Contains(dead))
+                {
+                    continue;
+                }
+
+                found = dead;
+                matchCount++;
+
+                if (matchCount > 1)
+                {
+                    return null;
+                }
+            }
+
+            return found;
+        }
+
+        private static void MergeGhostRelationships(Pawn live, Pawn ghost)
+        {
+            GateTravelerImplant ghostImplant = GetGateTravelerImplant(ghost);
+            GateTravelerImplant liveImplant = GetGateTravelerImplant(live);
+
+            if (ghostImplant?.relationships != null && liveImplant != null)
+            {
+                liveImplant.relationships = StargateRelationshipSnapshot.Merge(
+                    liveImplant.relationships,
+                    ghostImplant.relationships);
+            }
+
+            // Keep blood relations even when the live pawn has no implant (or
+            // its snapshot was damaged). Child/Sibling are implied relations and
+            // are regenerated from the Parent side, so they are intentionally
+            // not copied directly.
+            foreach (DirectPawnRelation relation in ghost.relations.DirectRelations.ToList())
+            {
+                if (relation?.def == null || relation.otherPawn == null)
+                {
+                    continue;
+                }
+
+                if (relation.def.implied || !relation.def.familyByBloodRelation)
+                {
+                    continue;
+                }
+
+                if (relation.otherPawn == live)
+                {
+                    continue;
+                }
+
+                if (live.relations.DirectRelations.Any(existing =>
+                    existing.def == relation.def && existing.otherPawn == relation.otherPawn))
+                {
+                    continue;
+                }
+
+                live.relations.AddDirectRelation(relation.def, relation.otherPawn);
+            }
+        }
+
+        private static void ClearGhostRelations(Pawn ghost)
+        {
+            if (ghost?.relations?.DirectRelations == null)
+            {
+                return;
+            }
+
+            // Removing the ghost's outgoing relations also drops it from the
+            // counterpart's pawnsWithDirectRelationsWithMe set, which the social
+            // tab reads. Removing the world-pawn record alone leaves that set
+            // populated until the next save/load, so the ghost would keep
+            // showing as Missing for the rest of the session.
+            foreach (DirectPawnRelation relation in ghost.relations.DirectRelations.ToList())
+            {
+                if (relation?.def == null || relation.def.implied)
+                {
+                    continue;
+                }
+
+                ghost.relations.RemoveDirectRelation(relation);
+            }
+        }
+
+        private static void RetargetRelationsToLive(Pawn ghost, Pawn live)
+        {
+            // A living or dead pawn may still point at the ghost. Repoint those
+            // relations at the live counterpart so removing the ghost does not
+            // leave dangling Pawn references in any relationship tracker.
+            foreach (Pawn pawn in PawnsFinder.All_AliveOrDead)
+            {
+                if (pawn == null || pawn == ghost || pawn == live || pawn.relations?.DirectRelations == null)
+                {
+                    continue;
+                }
+
+                foreach (DirectPawnRelation relation in pawn.relations.DirectRelations.ToList())
+                {
+                    if (relation?.otherPawn != ghost || relation.def == null)
+                    {
+                        continue;
+                    }
+
+                    pawn.relations.RemoveDirectRelation(relation);
+
+                    if (!pawn.relations.DirectRelations.Any(existing =>
+                        existing.def == relation.def && existing.otherPawn == live))
+                    {
+                        pawn.relations.AddDirectRelation(relation.def, live);
+                    }
+                }
+            }
+        }
+
+        /// Removes dead world-pawn records that duplicate a living pawn. The
+        /// ghost's implant snapshot and blood relations are merged into the
+        /// live pawn before the record is deleted.
+        public static int RemoveGhostWorldPawns()
+        {
+            List<Pawn> livePawns = GetAllAlivePawns().ToList();
+            var ghosts = new List<KeyValuePair<Pawn, Pawn>>();
+
+            foreach (Pawn dead in Find.WorldPawns.AllPawnsDead.ToList())
+            {
+                if (!IsDeadWorldPawnRecord(dead)
+                    || Find.WorldPawns.ForcefullyKeptPawns.Contains(dead))
+                {
+                    continue;
+                }
+
+                Pawn liveMatch = null;
+                int matchCount = 0;
+
+                foreach (Pawn live in livePawns)
+                {
+                    if (!IsGhostRecordFor(live, dead))
+                    {
+                        continue;
+                    }
+
+                    liveMatch = live;
+                    matchCount++;
+                }
+
+                if (matchCount == 1)
+                {
+                    ghosts.Add(new KeyValuePair<Pawn, Pawn>(dead, liveMatch));
+                }
+                else if (matchCount > 1)
+                {
+                    Log.Warning(
+                        $"[Stargate] Ghost cleanup skipped {dead.LabelShortCap} "
+                        + $"({dead.thingIDNumber}): {matchCount} living identity matches.");
+                }
+            }
+
+            foreach (KeyValuePair<Pawn, Pawn> pair in ghosts)
+            {
+                Pawn ghost = pair.Key;
+                Pawn live = pair.Value;
+
+                MergeGhostRelationships(live, ghost);
+                RetargetRelationsToLive(ghost, live);
+                ClearGhostRelations(ghost);
+
+                Log.Message(
+                    $"[Stargate] Removing ghost world pawn {ghost.LabelShortCap} "
+                    + $"({ghost.thingIDNumber}); live record is {live.LabelShortCap} "
+                    + $"({live.thingIDNumber}).");
+
+                Find.WorldPawns.RemovePawn(ghost);
+            }
+
+            return ghosts.Count;
+        }
+
+        /// Destroyed pawns that are still in WorldPawns.AllPawnsDead and have no
+        /// Dead health state are reported as "Missing" in the social tab,
+        /// because vanilla checks Dead first and Destroyed second. An older
+        /// Stargate build left real world pawns in exactly that state. Put them
+        /// back into the dead state they are already stored under. Generated
+        /// missing-relation placeholders have no faction and are left alone so
+        /// they keep reporting as Missing.
+        public static int MarkDestroyedWorldPawnsDead()
+        {
+            int repaired = 0;
+
+            foreach (Pawn pawn in Find.WorldPawns.AllPawnsDead.ToList())
+            {
+                if (pawn == null || pawn.Dead || !pawn.Destroyed || pawn.health == null)
+                {
+                    continue;
+                }
+
+                if (pawn.Faction == null && GetGateTravelerImplant(pawn) == null)
+                {
+                    continue;
+                }
+
+                pawn.health.SetDead();
+                repaired++;
+
+                Log.Warning(
+                    $"[Stargate] Marked destroyed world pawn {pawn.LabelShortCap} "
+                    + $"({pawn.thingIDNumber}) dead so it no longer shows as Missing.");
+            }
+
+            return repaired;
+        }
+
         public static bool ClearExistingWorldPawn(Pawn pawn)
         {
             if (pawn == null)
@@ -311,25 +598,38 @@ namespace BetterRimworlds.Stargate.Services
                 return false;
             }
 
-            // See if this pawn exists in the Dead WorldPawns, and if so, remove the record, because now she/he is back!
-            // Match identity, not just the reused ID, so an unrelated dead pawn
-            // and its historical relationships survive the return trip.
+            // First handle the common case where the returning traveler still
+            // owns the same thingID as the dead record.
             Pawn pawnToRemove = Find.WorldPawns.AllPawnsDead.FirstOrDefault(p =>
                 p != null
                 && p.thingIDNumber == pawn.thingIDNumber
                 && IsSamePawnRecord(pawn, p));
 
-            if (pawnToRemove != null)
+            // A multiverse copy can arrive with a different thingID than the
+            // dead record it replaces. Fall back to identity matching so the
+            // old ghost is removed instead of surviving beside the live pawn.
+            if (pawnToRemove == null)
             {
-                Log.Warning("Pawn with ID " + pawn.thingIDNumber + " already exists in the world.");
-                Messages.Message($"Removed dead world pawn: {pawn.Name?.ToStringFull ?? pawn.LabelShort}", MessageTypeDefOf.NeutralEvent);
-
-                // pawnToRemove.Discard();
-                Find.WorldPawns.RemovePawn(pawnToRemove);
-                return true;
+                pawnToRemove = FindUniqueGhostWorldPawn(pawn);
             }
 
-            return false;
+            if (pawnToRemove == null)
+            {
+                return false;
+            }
+
+            MergeGhostRelationships(pawn, pawnToRemove);
+            RetargetRelationsToLive(pawnToRemove, pawn);
+
+            Log.Warning(
+                $"[Stargate] Removing dead world pawn record {pawnToRemove.LabelShortCap} "
+                + $"({pawnToRemove.thingIDNumber}) for live pawn {pawn.LabelShortCap} "
+                + $"({pawn.thingIDNumber}).");
+            Messages.Message($"Removed dead world pawn: {pawn.Name?.ToStringFull ?? pawn.LabelShort}", MessageTypeDefOf.NeutralEvent);
+
+            // pawnToRemove.Discard();
+            Find.WorldPawns.RemovePawn(pawnToRemove);
+            return true;
         }
     }
 }
