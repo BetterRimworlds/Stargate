@@ -347,6 +347,12 @@ namespace BetterRimworlds.Stargate
                     }
                 }
 
+                if (implant != null && pawnIdRemaps.Count > 0)
+                {
+                    StargatePsychicBondService.ApplyPawnIdRemapsToSnapshots(
+                        new[] { implant }, pawnIdRemaps);
+                }
+
                 // The pawns loaded from the buffer file still have the direct
                 // relations they had when they stepped through the gate. Capture
                 // them now, before rematerialization replaces the relations

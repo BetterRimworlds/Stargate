@@ -35,6 +35,12 @@ namespace BetterRimworlds.Stargate
     {
         public List<StargateRelation> relationships = new List<StargateRelation>();
 
+        // Pawn-free identity snapshot used to restore a Biotech psychic bond
+        // after Scribe references are lost across worlds.
+        public Services.StargatePsychicBondSnapshot psychicBondSnapshot;
+        public bool psychicBondSnapshotInitialized;
+        public bool psychicBondSnapshotCleared;
+
         // True lived-time ledger.
         // True once the implant has created its initial lived-time snapshot.
         // Prevents reinitializing the ledger every Stargate transit.
@@ -70,6 +76,10 @@ namespace BetterRimworlds.Stargate
                 LookMode.Deep
             );
 
+            Scribe_Deep.Look(ref this.psychicBondSnapshot, "psychicBondSnapshot");
+            Scribe_Values.Look(ref this.psychicBondSnapshotInitialized, "psychicBondSnapshotInitialized", false);
+            Scribe_Values.Look(ref this.psychicBondSnapshotCleared, "psychicBondSnapshotCleared", false);
+
             Scribe_Values.Look(ref this.aliveYearsInitialized, "aliveYearsInitialized", false);
             Scribe_Values.Look(ref this.consciousAliveTicks, "consciousAliveTicks", 0L);
             Scribe_Values.Look(ref this.trueSuspendedTicks, "trueSuspendedTicks", 0L);
@@ -97,6 +107,8 @@ namespace BetterRimworlds.Stargate
             {
                 return;
             }
+
+            Services.StargatePsychicBondService.CaptureBeforeStargateEntry(this);
 
             long currentBiologicalTicks = this.pawn.ageTracker.AgeBiologicalTicks;
             long currentChronologicalTicks = this.pawn.ageTracker.AgeChronologicalTicks;

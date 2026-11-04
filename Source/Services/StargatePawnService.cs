@@ -172,6 +172,10 @@ namespace BetterRimworlds.Stargate.Services
                     pawn.ClearMind(true);
                 }
             }
+
+            // Psychic bonds use their own pawn-free identity snapshot because
+            // vanilla bond references are discarded when a partner is absent.
+            StargatePsychicBondService.RestorePsychicBonds();
         }
 
         private static Pawn FindVerifiedCandidate(IEnumerable<Pawn> candidates, StargateRelation relationship)
@@ -434,6 +438,7 @@ namespace BetterRimworlds.Stargate.Services
 
         private static void MergeGhostRelationships(Pawn live, Pawn ghost)
         {
+            StargatePsychicBondService.AdoptGhostSnapshot(live, ghost);
             GateTravelerImplant ghostImplant = GetGateTravelerImplant(ghost);
             GateTravelerImplant liveImplant = GetGateTravelerImplant(live);
 

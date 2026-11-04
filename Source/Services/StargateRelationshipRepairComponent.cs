@@ -38,6 +38,10 @@ namespace BetterRimworlds.Stargate.Services
             // Gate Travelers are skipped inside, so they keep reading as Missing.
             StargatePawnService.MarkDestroyedWorldPawnsDead();
 
+            // Run independently of the relationship repair version. A partner
+            // can arrive after an older save has already completed its repair.
+            StargatePsychicBondService.RestorePsychicBonds();
+
             if (repairVersion >= CurrentRepairVersion)
             {
                 return;
