@@ -8,6 +8,19 @@ namespace BetterRimworlds.Stargate.Services
     /// changed surname for the same first and nick names.
     internal static class StargatePawnIdentity
     {
+        internal static bool SameRecord(Pawn incoming, Pawn existing)
+        {
+            if (incoming == null || existing == null || incoming.def != existing.def
+                || incoming.gender != existing.gender)
+            {
+                return false;
+            }
+
+            return incoming.thingIDNumber == existing.thingIDNumber
+                ? NamesMatch(incoming.Name, existing.Name)
+                : NamesEqual(incoming.Name, existing.Name);
+        }
+
         internal static bool Matches(Pawn candidate, StargateRelation relationship)
         {
             if (candidate == null || relationship == null)
@@ -57,6 +70,16 @@ namespace BetterRimworlds.Stargate.Services
                 && snapshotTriple != null
                 && candidateTriple.First == snapshotTriple.First
                 && candidateTriple.Nick == snapshotTriple.Nick;
+        }
+
+        internal static bool NamesEqual(Name first, Name second)
+        {
+            if (first == null || second == null)
+            {
+                return first == null && second == null;
+            }
+
+            return first.Equals(second);
         }
     }
 }

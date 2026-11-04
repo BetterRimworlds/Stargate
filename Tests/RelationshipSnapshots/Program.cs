@@ -1,5 +1,6 @@
 using BetterRimworlds.Stargate;
 using BetterRimworlds.Stargate.Services;
+using BetterRimworlds.Stargate.Saving;
 using RimWorld;
 using Verse;
 
@@ -82,6 +83,51 @@ if (!StargatePawnIdentity.Matches(P(12, Gender.Male, N("Danny", "Dan", "Differen
     || StargatePawnIdentity.Matches(P(12, Gender.Male, N("Danny", "Dan", "Other")), renamed.pawnID, renamed))
     throw new Exception("Distinct same-name records must retain their own snapshot identity");
 var remapped = new StargateRelation { pawnID = 21, pawnName = N("Missing", "M", "Pawn") };
+
+var returning = P(44, Gender.Female, N("Tiffany", "Tiff", "Married"));
+var formerGhost = P(44, Gender.Female, N("Tiffany", "Tiff", "Oldname"));
+if (!StargatePawnIdentity.SameRecord(returning, formerGhost)
+    || StargatePawnIdentity.SameRecord(
+        P(44, Gender.Female, N("Other", "O", "Married")),
+        P(44, Gender.Female, N("Tiffany", "Tiff", "Unrelated")))
+    || StargatePawnIdentity.SameRecord(
+        returning, P(45, Gender.Female, N("Tiffany", "Tiff", "Oldname"))))
+    throw new Exception("Same-record identity must tolerate only same-ID surname changes");
+if (StargatePawnIdentity.SameRecord(
+        returning, P(44, Gender.Male, N("Tiffany", "Tiff", "Oldname"))))
+    throw new Exception("A same-ID gender mismatch must not identify the returning record");
+
+var oldSurnameRelation = new StargateRelation { pawnID = 72, pawnGender = Gender.Female,
+    pawnName = N("Tiffany", "Tiff", "Oldname") };
+var surnameRemap = new StargateLoadIdRemapper.PawnIdRemap(
+    72, 1072, N("Tiffany", "Tiff", "Newname"), Gender.Female);
+if (StargateLoadIdRemapper.ApplyPawnIdRemapsToRelationships(
+        new[] { oldSurnameRelation }, new[] { surnameRemap }) != 1
+    || oldSurnameRelation.pawnID != 1072)
+    throw new Exception("A remapped relationship should follow a surname-tolerant identity match");
+
+var ambiguousRelation = new StargateRelation { pawnID = 73, pawnGender = Gender.Female,
+    pawnName = N("Tiffany", "Tiff", "Snapshot") };
+var ambiguousRemaps = new[] {
+    new StargateLoadIdRemapper.PawnIdRemap(73, 1073, N("Tiffany", "Tiff", "One"), Gender.Female),
+    new StargateLoadIdRemapper.PawnIdRemap(73, 2073, N("Tiffany", "Tiff", "Two"), Gender.Female)
+};
+if (StargateLoadIdRemapper.ApplyPawnIdRemapsToRelationships(
+        new[] { ambiguousRelation }, ambiguousRemaps) != 0
+    || ambiguousRelation.pawnID != 73)
+    throw new Exception("Ambiguous surname-tolerant remaps must not choose arbitrarily");
+
+var exactRelation = new StargateRelation { pawnID = 74, pawnGender = Gender.Female,
+    pawnName = N("Tiffany", "Tiff", "Exact") };
+var exactRemaps = new[] {
+    new StargateLoadIdRemapper.PawnIdRemap(74, 1074, N("Tiffany", "Tiff", "Other"), Gender.Female),
+    new StargateLoadIdRemapper.PawnIdRemap(74, 2074, N("Tiffany", "Tiff", "Exact"), Gender.Female)
+};
+if (StargateLoadIdRemapper.ApplyPawnIdRemapsToRelationships(
+        new[] { exactRelation }, exactRemaps) != 1
+    || exactRelation.pawnID != 2074)
+    throw new Exception("A unique exact name must win over a surname-tolerant remap candidate");
+
 StargatePawnIdentity.PersistResolvedId(remapped, 901);
 StargatePawnIdentity.PersistResolvedId(remapped, 901);
 var generatedPlaceholder = P(901, Gender.None, remapped.pawnName);
@@ -144,7 +190,7 @@ namespace RimWorld
 }
 namespace Verse
 {
-    public static class Log { public static void Warning(string message) { } }
+    public static class Log { public static void Warning(string message) { } public static void Message(string message) { } }
     public class Name
     {
         public string Value;
@@ -160,13 +206,41 @@ namespace Verse
         public NameTriple(string first, string nick, string last) : base($"{first} {nick} {last}")
         { First = first; Nick = nick; Last = last; }
     }
-    public class Pawn
+    public class Thing
     {
         public int thingIDNumber;
+        public virtual string LabelShortCap => string.Empty;
+    }
+    public class Pawn : Thing
+    {
         public RimWorld.Gender gender;
         public Name Name;
+        public object def;
         public Pawn_RelationsTracker relations = new();
+        public HealthTracker health = new();
     }
+    public class Corpse : Thing { public Pawn InnerPawn; }
+    public class HediffDef { public string defName; }
+    public class Hediff { public int loadID; public HediffDef def; public virtual string GetUniqueLoadID() => $"Hediff_{loadID}"; }
+    public class HediffWithComps : Hediff { public List<HediffComp> comps = new(); }
+    public class HediffComp { }
+    public class HediffComp_VerbGiver : HediffComp { public VerbTracker verbTracker = new(); }
+    public class VerbTracker { public List<Verb> AllVerbs = new(); }
+    public class Verb { public string loadID; }
+    public class HealthTracker { public HediffSet hediffSet = new(); }
+    public class HediffSet { public List<Hediff> hediffs = new(); }
+    public static class StringExtensions { public static bool NullOrEmpty(this string value) => string.IsNullOrEmpty(value); }
+    public class UniqueIDsManager
+    {
+        private int nextThing = 1000;
+        private int nextHediff = 2000;
+        public int GetNextThingID() => nextThing++;
+        public int GetNextHediffID() => nextHediff++;
+    }
+    public static class Find { public static UniqueIDsManager UniqueIDsManager = new(); public static WorldPawns WorldPawns = new(); }
+    public static class PawnsFinder { public static IEnumerable<Pawn> All_AliveOrDead => Array.Empty<Pawn>(); }
+    public class WorldPawns { public IEnumerable<Pawn> AllPawnsAliveOrDead => Array.Empty<Pawn>(); }
+    public static class Prefs { public static bool DevMode; }
     public class Pawn_RelationsTracker
     {
         public List<DirectPawnRelation> DirectRelations = new();

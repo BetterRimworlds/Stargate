@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using RimWorld;
 using Verse;
+using BetterRimworlds.Stargate.Services;
 
 namespace BetterRimworlds.Stargate.Saving;
 
@@ -28,12 +29,19 @@ public static class StargateLoadIdRemapper
         public readonly int PreviousId;
         public readonly int NewId;
         public readonly Name PawnName;
+        public readonly Gender PawnGender;
 
         public PawnIdRemap(int previousId, int newId, Name pawnName)
+            : this(previousId, newId, pawnName, Gender.None)
+        {
+        }
+
+        public PawnIdRemap(int previousId, int newId, Name pawnName, Gender pawnGender)
         {
             this.PreviousId = previousId;
             this.NewId = newId;
             this.PawnName = pawnName;
+            this.PawnGender = pawnGender;
         }
     }
 
@@ -133,7 +141,7 @@ public static class StargateLoadIdRemapper
             while (!usedIds.Add(newId));
 
             pawn.thingIDNumber = newId;
-            remaps.Add(new PawnIdRemap(previousId, newId, pawn.Name));
+            remaps.Add(new PawnIdRemap(previousId, newId, pawn.Name, pawn.gender));
             remappedCount++;
 
             Log.Warning(
@@ -180,8 +188,22 @@ public static class StargateLoadIdRemapper
                 continue;
             }
 
-            PawnIdRemap match = candidates.FirstOrDefault(candidate =>
-                NamesEqual(candidate.PawnName, relationship.pawnName));
+            List<PawnIdRemap> matchingCandidates = candidates.Where(candidate =>
+                (relationship.pawnGender == Gender.None
+                    || candidate.PawnGender == Gender.None
+                    || candidate.PawnGender == relationship.pawnGender)
+                && StargatePawnIdentity.NamesMatch(candidate.PawnName, relationship.pawnName)).ToList();
+
+            // Preserve an exact full-name match when it uniquely identifies the
+            // target. Otherwise a shared old ID and first/nick names are
+            // insufficient when more than one inbound pawn fits.
+            List<PawnIdRemap> exactCandidates = matchingCandidates.Where(candidate =>
+                StargatePawnIdentity.NamesEqual(candidate.PawnName, relationship.pawnName)).ToList();
+            PawnIdRemap match = exactCandidates.Count == 1
+                ? exactCandidates[0]
+                : exactCandidates.Count > 1 || matchingCandidates.Count != 1
+                    ? null
+                    : matchingCandidates[0];
 
             if (match == null || relationship.pawnID == match.NewId)
             {
@@ -193,16 +215,6 @@ public static class StargateLoadIdRemapper
         }
 
         return updatedCount;
-    }
-
-    private static bool NamesEqual(Name first, Name second)
-    {
-        if (first == null || second == null)
-        {
-            return first == null && second == null;
-        }
-
-        return first.Equals(second);
     }
 
     private sealed class ReferenceEqualityComparer : IEqualityComparer<Pawn>

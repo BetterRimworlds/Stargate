@@ -340,21 +340,7 @@ namespace BetterRimworlds.Stargate.Services
         /// and let the collision remapper give the newcomer a fresh ID.
         public static bool IsSamePawnRecord(Pawn incoming, Pawn existing)
         {
-            if (incoming == null || existing == null || incoming.def != existing.def
-                || incoming.gender != existing.gender)
-            {
-                return false;
-            }
-
-            Name incomingName = incoming.Name;
-            Name existingName = existing.Name;
-
-            if (incomingName == null || existingName == null)
-            {
-                return incomingName == null && existingName == null;
-            }
-
-            return incomingName.Equals(existingName);
+            return StargatePawnIdentity.SameRecord(incoming, existing);
         }
 
         private static GateTravelerImplant GetGateTravelerImplant(Pawn pawn)
