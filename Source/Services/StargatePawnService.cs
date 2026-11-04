@@ -29,7 +29,7 @@ namespace BetterRimworlds.Stargate.Services
             var implantDef = HediffDef.Named("GateTravelerImplant");
             var alivePawns = GetAllAlivePawns().ToList();
             ILookup<int, Pawn> alivePawnsById = alivePawns.ToLookup(pawn => pawn.thingIDNumber);
-            var missingPawnsById = new Dictionary<int, Pawn>();
+            var missingPawns = new List<MissingRelationshipMapping>();
 
             foreach (var pawn in alivePawns)
             {
@@ -63,26 +63,46 @@ namespace BetterRimworlds.Stargate.Services
 
                     Log.Message($"Processing relationship for {pawn.LabelShort}: {relationship.relationship} with {relationship.pawnName}.");
 
-                    Pawn pawn2 = alivePawnsById[relationship.pawnID]
-                        .FirstOrDefault(candidate => SnapshotMatches(candidate, relationship));
+                    int savedPawnId = relationship.pawnID;
+                    Name savedPawnName = relationship.pawnName;
+                    Gender savedPawnGender = relationship.pawnGender;
+                    Pawn pawn2 = FindVerifiedCandidate(
+                        alivePawnsById[savedPawnId], relationship);
 
                     if (pawn2 == null)
                     {
-                        pawn2 = Find.WorldPawns.AllPawnsAliveOrDead
-                            .FirstOrDefault(p =>
-                                p != null
-                                && p.thingIDNumber == relationship.pawnID
-                                && SnapshotMatches(p, relationship));
+                        pawn2 = FindVerifiedCandidate(
+                            Find.WorldPawns.AllPawnsAliveOrDead
+                                .Where(p => p != null && p.thingIDNumber == savedPawnId),
+                            relationship);
                     }
 
-                    if (pawn2 == null
-                        && (!missingPawnsById.TryGetValue(relationship.pawnID, out pawn2)
-                            || !SnapshotMatches(pawn2, relationship)))
+                    if (pawn2 == null)
                     {
-                        Log.Warning($"Could not find pawn {relationship.pawnName} ({relationship.pawnID}). Generating a 'Missing' record.");
-                        pawn2 = FindExistingMissingRecord(relationship)
-                            ?? GenerateMissingRelationshipRecord(relationship.pawnID, relationship.pawnName, relationship.pawnGender);
-                        missingPawnsById[relationship.pawnID] = pawn2;
+                        pawn2 = FindMappedMissingRecord(
+                            missingPawns, savedPawnId, savedPawnName, savedPawnGender)
+                            ?? FindExistingMissingRecord(relationship);
+
+                        if (pawn2 == null)
+                        {
+                            Log.Warning($"Could not find pawn {relationship.pawnName} ({relationship.pawnID}). Generating a 'Missing' record.");
+                            pawn2 = GenerateMissingRelationshipRecord(savedPawnId, savedPawnName, savedPawnGender);
+                        }
+
+                        missingPawns.Add(new MissingRelationshipMapping(
+                            savedPawnId, savedPawnName, savedPawnGender, pawn2));
+
+                        // A generated placeholder receives a fresh ID when the
+                        // saved ID is occupied. Persist that remap in the
+                        // snapshot so the next rebuild resolves the same pawn.
+                        StargatePawnIdentity.PersistResolvedId(relationship, pawn2.thingIDNumber);
+                    }
+                    else if (pawn2.Name != null && !pawn2.Name.Equals(relationship.pawnName))
+                    {
+                        // A real pawn may have changed surname since the snapshot
+                        // was recorded. Keep the snapshot current after identity
+                        // was verified by ID, gender, and first/nick names.
+                        relationship.pawnName = pawn2.Name;
                     }
 
                     PawnRelationDef pawnRelationDef = DefDatabase<PawnRelationDef>.GetNamedSilentFail(relationship.relationship);
@@ -141,8 +161,7 @@ namespace BetterRimworlds.Stargate.Services
                     }
 
                     Log.Message($"Adding direct relation {pawnRelationDef.defName} between {pawn.LabelShort} and {pawn2.LabelShort}.");
-                    pawn.relations.AddDirectRelation(pawnRelationDef, pawn2);
-                    addedRelationship = true;
+                    addedRelationship |= StargatePawnRelationRepair.Ensure(pawn, pawn2, pawnRelationDef);
                 }
 
                 // Clear thoughts and memories once, after all relations are restored,
@@ -155,25 +174,50 @@ namespace BetterRimworlds.Stargate.Services
             }
         }
 
+        private static Pawn FindVerifiedCandidate(IEnumerable<Pawn> candidates, StargateRelation relationship)
+        {
+            // Prefer an exact record when both an old record and a renamed
+            // record happen to share the saved numeric ID.
+            return candidates.FirstOrDefault(candidate =>
+                       candidate != null
+                       && relationship.pawnGender != Gender.None
+                       && candidate.gender == relationship.pawnGender
+                       && candidate.Name != null
+                       && candidate.Name.Equals(relationship.pawnName))
+                ?? candidates.FirstOrDefault(candidate => SnapshotMatches(candidate, relationship));
+        }
+
         private static bool SnapshotMatches(Pawn candidate, StargateRelation relationship)
         {
-            if (candidate == null)
-            {
-                return false;
-            }
+            return StargatePawnIdentity.Matches(candidate, relationship);
+        }
 
-            if (relationship.pawnGender != Gender.None
-                && candidate.gender != relationship.pawnGender)
-            {
-                return false;
-            }
+        private sealed class MissingRelationshipMapping
+        {
+            internal readonly int SavedId;
+            internal readonly Name SavedName;
+            internal readonly Gender SavedGender;
+            internal readonly Pawn Pawn;
 
-            if (relationship.pawnName == null)
+            internal MissingRelationshipMapping(int savedId, Name savedName, Gender savedGender, Pawn pawn)
             {
-                return true;
+                SavedId = savedId;
+                SavedName = savedName;
+                SavedGender = savedGender;
+                Pawn = pawn;
             }
+        }
 
-            return candidate.Name != null && candidate.Name.Equals(relationship.pawnName);
+        private static Pawn FindMappedMissingRecord(
+            IEnumerable<MissingRelationshipMapping> mappings,
+            int savedId,
+            Name savedName,
+            Gender savedGender)
+        {
+            return mappings.FirstOrDefault(mapping =>
+                mapping.SavedId == savedId
+                && mapping.SavedGender == savedGender
+                && StargatePawnIdentity.NamesMatch(mapping.SavedName, savedName))?.Pawn;
         }
 
         private static Pawn FindExistingMissingRecord(StargateRelation relationship)
@@ -233,6 +277,9 @@ namespace BetterRimworlds.Stargate.Services
                 context: PawnGenerationContext.NonPlayer,
                 fixedLastName: fullName?.Last,
                 fixedGender: pawnGender,
+                // This is a synthetic missing record, so never generate
+                // unrelated family links while constructing it.
+                canGeneratePawnRelations: false,
                 forceGenerateNewPawn: true
             );
 
@@ -559,11 +606,19 @@ namespace BetterRimworlds.Stargate.Services
 
         /// Destroyed pawns that are still in WorldPawns.AllPawnsDead and have no
         /// Dead health state are reported as "Missing" in the social tab,
-        /// because vanilla checks Dead first and Destroyed second. An older
-        /// Stargate build left real world pawns in exactly that state. Put them
-        /// back into the dead state they are already stored under. Generated
-        /// missing-relation placeholders have no faction and are left alone so
-        /// they keep reporting as Missing.
+        /// because vanilla checks Dead first and Destroyed second.
+        ///
+        /// A destroyed world pawn is not automatically a corpse, though. Stargate
+        /// transit despawns and destroys a traveller without ever running death
+        /// finalization, so every off-world Gate Traveler sits in this list while
+        /// still being alive. Marking those dead made the social tab report every
+        /// traveller as dead to their family instead of Missing.
+        ///
+        /// Only records that carry the GateTravelerImplant marker are therefore
+        /// left alone here. The implant is written exactly when a pawn enters the
+        /// gate buffer, so it means "this record is a traveller who may come
+        /// back", not "this pawn died". Genuine deaths of ordinary colonists are
+        /// still repaired as before.
         public static int MarkDestroyedWorldPawnsDead()
         {
             int repaired = 0;
@@ -575,7 +630,17 @@ namespace BetterRimworlds.Stargate.Services
                     continue;
                 }
 
-                if (pawn.Faction == null && GetGateTravelerImplant(pawn) == null)
+                // Generated missing-relation placeholders have no faction and
+                // exist solely to be reported as Missing.
+                if (pawn.Faction == null)
+                {
+                    continue;
+                }
+
+                // Off-world Gate Travelers must keep reporting as Missing until
+                // they either return through the gate or are confirmed dead by
+                // the game itself.
+                if (IsOffWorldGateTraveler(pawn))
                 {
                     continue;
                 }
@@ -589,6 +654,15 @@ namespace BetterRimworlds.Stargate.Services
             }
 
             return repaired;
+        }
+
+        /// A destroyed world pawn that still carries the GateTravelerImplant is a
+        /// traveller who left through the gate rather than a colonist who died.
+        /// The game keeps the implant on the record precisely so the relationships
+        /// can be rebuilt if the pawn returns.
+        private static bool IsOffWorldGateTraveler(Pawn pawn)
+        {
+            return GetGateTravelerImplant(pawn) != null;
         }
 
         public static bool ClearExistingWorldPawn(Pawn pawn)

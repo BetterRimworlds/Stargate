@@ -34,7 +34,8 @@ namespace BetterRimworlds.Stargate.Services
             StargatePawnService.RemoveGhostWorldPawns();
 
             // A destroyed dead-list record reports as Missing until its health
-            // state says Dead. This is safe to repeat on every load.
+            // state says Dead. This is safe to repeat on every load. Off-world
+            // Gate Travelers are skipped inside, so they keep reading as Missing.
             StargatePawnService.MarkDestroyedWorldPawnsDead();
 
             if (repairVersion >= CurrentRepairVersion)
