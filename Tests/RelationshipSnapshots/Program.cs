@@ -67,6 +67,60 @@ Console.WriteLine("Passed 9 merge cases and both reciprocal rebuild orders.");
 
 static NameTriple N(string first, string nick, string last) => new(first, nick, last);
 static Pawn P(int id, Gender gender, Name name) => new() { thingIDNumber = id, gender = gender, Name = name };
+static Pawn S(Pawn pawn, string childhood, string adulthood)
+{
+    pawn.story.Childhood = new BackstoryDef { defName = childhood };
+    pawn.story.Adulthood = new BackstoryDef { defName = adulthood };
+    return pawn;
+}
+static Pawn B(Pawn pawn, long birthTicks)
+{
+    pawn.ageTracker.BirthAbsTicks = birthTicks;
+    return pawn;
+}
+
+// A rename across a transit must not create a second identity. Both observations
+// below come from the 2026-08-31 save.
+var oldTiberius = B(S(P(733263, Gender.Male, N("Tiberius", "Came", "Came")),
+    "Pyromaniac18", "LivestockFarmer8"), -10306251053);
+var liveTiberius = B(S(P(3675077, Gender.Male, N("Tiberius", "Tiberius", "Came")),
+    "Pyromaniac18", "LivestockFarmer8"), -10306251053);
+if (!StargatePawnIdentity.SameRecord(oldTiberius, liveTiberius)
+    || !StargatePawnIdentity.SamePerson(oldTiberius, liveTiberius))
+    throw new Exception("A nickname change must not split one traveller into two identities");
+
+var oldTsao = B(S(P(634046, Gender.Female, N("Gin", "Tsao", "Tsao Mao")),
+    "StoryWriter67", "Logger95"), -62953312);
+var liveTsao = B(S(P(3675078, Gender.Female, N("Tsao", "Tsao", "Mao")),
+    "StoryWriter67", "Logger95"), -62953312);
+if (!StargatePawnIdentity.SameRecord(oldTsao, liveTsao)
+    || !StargatePawnIdentity.SamePerson(oldTsao, liveTsao))
+    throw new Exception("A given-name and surname change must not split one traveller into two identities");
+
+// Unrelated colonists can share a backstory pair. The save's Fredrik records
+// also differ in surname and birth tick, and merging them loses a person.
+var freFredrikWorld = B(S(P(12666, Gender.Female, N("Fredrik", "Fredrik", "Aparock")),
+    "StoryWriter67", "AnimalFarmer21"), -280331543);
+var fredrikMap = B(S(P(3226852, Gender.Female, N("Fredrik", "Fredrik", "Lindberg")),
+    "StoryWriter67", "AnimalFarmer21"), -281615405);
+if (StargatePawnIdentity.SameRecord(freFredrikWorld, fredrikMap)
+    || StargatePawnIdentity.SamePerson(freFredrikWorld, fredrikMap))
+    throw new Exception("Same backstory and different birth ticks must stay distinct");
+
+// Same display name is not identity. The save contains same-named Heylen and
+// Daniel records whose backstories differ.
+var heylenMap = B(S(P(1080830, Gender.Female, N("Heylen", "Sass", "Came")),
+    "ColonyChild59", "Colonist97"), 27402674);
+var heylenWorld = B(S(P(760900, Gender.Female, N("Heylen", "Sass", "Came")),
+    "Child27", null), 28500141);
+if (StargatePawnIdentity.SameRecord(heylenMap, heylenWorld)
+    || StargatePawnIdentity.SamePerson(heylenMap, heylenWorld))
+    throw new Exception("Matching names with different backstories must stay distinct");
+
+// Without story data the resolver keeps the previous ID/name behaviour.
+if (StargatePawnIdentity.SamePerson(
+        P(1, Gender.Female, N("A", "A", "One")), P(2, Gender.Female, N("A", "A", "One"))))
+    throw new Exception("Fingerprint identity must be evidence based, not an unconditional match");
 
 var renamed = new StargateRelation { pawnID = 11, pawnGender = Gender.Female, pawnName = N("Tiffany", "Tiff", "Oldname") };
 if (!StargatePawnIdentity.Matches(P(11, Gender.Female, N("Tiffany", "Tiff", "Newname")), renamed))
@@ -167,16 +221,36 @@ if (!StargatePawnRelationRepair.Ensure(relationA, relationB, symmetricDef)
     throw new Exception("Restoring an asymmetric relation must preserve the existing reverse edge and timestamp");
 Console.WriteLine("Passed resolver identity cases for renames, mismatches, and duplicate names.");
 
-namespace BetterRimworlds.Stargate
+var owner = P(100, Gender.Female, N("Owner", "Owner", "One"));
+var petA = P(101, Gender.Female, N("Pet", "Pet", "A"));
+var petB = P(102, Gender.Male, N("Pet", "Pet", "B"));
+var unrelated = P(103, Gender.Female, N("Other", "Other", "One"));
+var bond = new PawnRelationDef { defName = "Bond", reflexive = true };
+petA.relations.DirectRelations.Add(new() { def = bond, otherPawn = owner });
+petB.relations.DirectRelations.Add(new() { def = bond, otherPawn = owner });
+unrelated.relations.DirectRelations.Add(new() { def = new PawnRelationDef { defName = "Parent" }, otherPawn = owner });
+var captured = StargateRelationshipSnapshot.Capture(owner, new[] { owner, petA, petB, unrelated });
+if (captured.Count(r => r.relationship == "Bond") != 2
+    || captured.Any(r => r.pawnID == owner.thingIDNumber)
+    || captured.Any(r => r.relationship == "Parent"))
+    throw new Exception("Inbound bonded pets must be captured as their own targets");
+foreach (var savedBond in captured)
 {
-    public class StargateRelation
-    {
-        public int pawnID;
-        public string relationship;
-        public Name pawnName;
-        public Gender pawnGender;
-    }
+    var pet = new[] { petA, petB }.Single(candidate =>
+        StargatePawnIdentity.Matches(candidate, savedBond.pawnID, savedBond));
+    if (!StargatePawnRelationRepair.Ensure(owner, pet, bond)
+        || StargatePawnRelationRepair.Ensure(owner, pet, bond)
+        || pet.relations.DirectRelations.Count != 1)
+        throw new Exception("Reunion must restore both pet bonds without duplicating the pet's existing edge");
 }
+if (owner.relations.DirectRelations.Count != 2)
+    throw new Exception("All bonded pets must be restored to the returning owner");
+petA.relations.DirectRelations.Add(new() { def = bond, otherPawn = owner });
+captured = StargateRelationshipSnapshot.Capture(owner, new[] { petA, petB });
+if (captured.Count(r => r.relationship == "Bond") != 2)
+    throw new Exception("Duplicate inbound bond edges must be collapsed");
+Console.WriteLine("Passed inbound bonded-pet capture cases.");
+
 namespace RimWorld
 {
     public enum Gender { None, Male, Female }
@@ -190,6 +264,9 @@ namespace RimWorld
 }
 namespace Verse
 {
+    public interface IExposable { void ExposeData(); }
+    public static class Scribe_Values { public static void Look<T>(ref T value, string label) { } }
+    public static class Scribe_Deep { public static void Look<T>(ref T value, string label) where T : class { } }
     public static class Log { public static void Warning(string message) { } public static void Message(string message) { } }
     public class Name
     {
@@ -218,6 +295,20 @@ namespace Verse
         public object def;
         public Pawn_RelationsTracker relations = new();
         public HealthTracker health = new();
+        public Pawn_StoryTracker story = new();
+        public AgeTracker ageTracker = new();
+    }
+    public class AgeTracker { public long BirthAbsTicks; }
+    public class Pawn_StoryTracker
+    {
+        public BackstoryDef Childhood;
+        public BackstoryDef Adulthood;
+    }
+    public class BackstoryDef
+    {
+        public string defName;
+        public override bool Equals(object obj) => obj is BackstoryDef other && other.defName == defName;
+        public override int GetHashCode() => defName?.GetHashCode() ?? 0;
     }
     public class Corpse : Thing { public Pawn InnerPawn; }
     public class HediffDef { public string defName; }
@@ -262,3 +353,4 @@ namespace Verse
         public int startTicks;
     }
 }
+namespace RimWorld.Planet { }

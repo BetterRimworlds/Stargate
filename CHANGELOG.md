@@ -1,8 +1,14 @@
 **v12.x (unreleased)**
+* **[2026-11-06]** Relationship identity now uses birth tick and backstory instead of the mutable pawn name, so a nickname or given-name change no longer splits a traveller into a duplicate record after gate travel.
+* **[2026-11-06]** Destroyed world-pawn records are no longer rewritten as Dead, so departed relationships keep showing as Missing instead of Dead.
 * **[2026-11-04]** Off-world Gate Travelers are no longer stamped dead on load. The repair pass now skips records that still carry the GateTravelerImplant, so they keep showing as Missing in the social tab instead of Dead.
+* **[2026-11-01]** Ghost world-pawn records are now detected by identity and removed on load and after gate travel, after merging their relationships into the live pawn.
+* **[2026-10-25]** Fixed a NullReferenceException in room-requirement thoughts when a royal title's faction was null or no longer existed, and made corrupt titles self-heal during requirement checks.
 * **[2026-10-18]** Fixed Stargate travel collapsing multiple relations of the same type, which turned a mother into a stepmother and dropped other family links.
 * **[2026-10-18]** Relationship repair now includes world pawns left behind on other planets, so children remain linked to a parent who travels without them.
 * **[2026-10-18]** Extended Janus's Lab power connection to the Atlantis gate room by one conduit so the lab's power grid reaches the main base.
+* **[2026-10-18]** Fixed a NullReferenceException in `Page_ChooseIdeoPreset` when starting the Daily Stargate Outpost scenario with Ideology enabled.
+* **[2026-08-31]** Offworld recall now rebases `nextGrowthCheckTick` onto destination `TicksGame` so juvenile animals keep growing after rematerialization. Independent of True Child Aging.
 
 **v11.0.0: 2025-07-08**
 * **[2025-07-08 23:50:33 CDT]** Massively refactored the relationship restoration to count for existing gate traveler implants.

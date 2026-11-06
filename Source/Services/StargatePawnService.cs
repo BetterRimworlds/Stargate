@@ -77,6 +77,24 @@ namespace BetterRimworlds.Stargate.Services
                             relationship);
                     }
 
+                    // The saved ID can still resolve onto the dead record left
+                    // behind by an earlier transit while the actual traveller
+                    // lives under a different ID. Redirect to the living pawn and
+                    // rewrite the snapshot so the next rebuild converges instead
+                    // of re-creating the dead target.
+                    Pawn staleRecord = null;
+                    if (pawn2 != null && IsDeadWorldPawnRecord(pawn2))
+                    {
+                        Pawn liveCounterpart = FindLiveCounterpart(pawn2, alivePawns);
+                        if (liveCounterpart != null)
+                        {
+                            staleRecord = pawn2;
+                            pawn2 = liveCounterpart;
+                            StargatePawnIdentity.PersistResolvedId(
+                                relationship, pawn2.thingIDNumber);
+                        }
+                    }
+
                     if (pawn2 == null)
                     {
                         pawn2 = FindMappedMissingRecord(
@@ -101,7 +119,7 @@ namespace BetterRimworlds.Stargate.Services
                     {
                         // A real pawn may have changed surname since the snapshot
                         // was recorded. Keep the snapshot current after identity
-                        // was verified by ID, gender, and first/nick names.
+                        // was verified by ID, gender, and backstory.
                         relationship.pawnName = pawn2.Name;
                     }
 
@@ -129,6 +147,26 @@ namespace BetterRimworlds.Stargate.Services
                         // after the first pawn's snapshot has been repaired.
                         gateTravelImplant.relationships.Remove(relationship);
                         continue;
+                    }
+
+                    // The saved ID resolved onto a stale dead record for the same
+                    // person. Drop any direct row that still points at it, even
+                    // when the correct row to the living pawn already exists.
+                    if (staleRecord != null)
+                    {
+                        DirectPawnRelation staleRow = pawn.relations.DirectRelations
+                            .FirstOrDefault(rel =>
+                                rel.def == pawnRelationDef && rel.otherPawn == staleRecord);
+
+                        if (staleRow != null)
+                        {
+                            Log.Warning(
+                                $"Removing stale {pawnRelationDef.defName} from {pawn.LabelShort} "
+                                + $"to dead duplicate {staleRecord.LabelShortCap} "
+                                + $"({staleRecord.thingIDNumber}); live pawn is {pawn2.LabelShortCap} "
+                                + $"({pawn2.thingIDNumber}).");
+                            pawn.relations.RemoveDirectRelation(staleRow);
+                        }
                     }
 
                     // Match BOTH the relation def and the other pawn. One pawn can
@@ -171,6 +209,10 @@ namespace BetterRimworlds.Stargate.Services
                 {
                     pawn.ClearMind(true);
                 }
+
+                // Retargeted entries can collapse onto the same live ID as the
+                // entry captured from the live tracker. Keep one per counterpart.
+                StargateRelationshipSnapshot.Deduplicate(gateTravelImplant.relationships);
             }
 
             // Psychic bonds use their own pawn-free identity snapshot because
@@ -194,6 +236,42 @@ namespace BetterRimworlds.Stargate.Services
         private static bool SnapshotMatches(Pawn candidate, StargateRelation relationship)
         {
             return StargatePawnIdentity.Matches(candidate, relationship);
+        }
+
+        /// Returns the single living pawn that is the same person as a stale
+        /// world-pawn record, or null when there is no unambiguous counterpart.
+        ///
+        /// A stale snapshot can still point at the dead record left behind by an
+        /// earlier transit. Matching it to the living pawn by numeric ID or by
+        /// object reference cannot work, because the duplicate has a different
+        /// ID. Backstory identity can.
+        private static Pawn FindLiveCounterpart(Pawn record, IEnumerable<Pawn> livePawns)
+        {
+            if (record == null)
+            {
+                return null;
+            }
+
+            Pawn found = null;
+
+            foreach (Pawn candidate in livePawns)
+            {
+                if (candidate == null || candidate == record
+                    || !StargatePawnIdentity.SamePerson(record, candidate))
+                {
+                    continue;
+                }
+
+                if (found != null)
+                {
+                    // More than one living copy is ambiguous; leave the record alone.
+                    return null;
+                }
+
+                found = candidate;
+            }
+
+            return found;
         }
 
         private sealed class MissingRelationshipMapping
@@ -359,18 +437,7 @@ namespace BetterRimworlds.Stargate.Services
 
         private static bool BackstoriesMatch(Pawn first, Pawn second)
         {
-            if (first?.story == null || second?.story == null)
-            {
-                return first?.story == second?.story;
-            }
-
-#if RIMWORLD12 || RIMWORLD13
-            return first.story.childhood == second.story.childhood
-                && first.story.adulthood == second.story.adulthood;
-#else
-            return first.story.Childhood == second.story.Childhood
-                && first.story.Adulthood == second.story.Adulthood;
-#endif
+            return StargatePawnIdentity.BackstoriesMatch(first, second);
         }
 
         /// A dead world-pawn record can also be Destroyed: older builds removed
@@ -533,6 +600,39 @@ namespace BetterRimworlds.Stargate.Services
             }
         }
 
+        /// <summary>
+        /// Rewrites every Gate Traveler snapshot that still stores the ghost's
+        /// numeric ID. Without this, removing the ghost leaves each counterpart
+        /// pointing at an ID that no longer exists, and the next rebuild would
+        /// generate a fresh "Missing" placeholder for a person who is alive.
+        /// </summary>
+        private static void RetargetSnapshotsToLive(Pawn ghost, Pawn live)
+        {
+            foreach (Pawn pawn in PawnsFinder.All_AliveOrDead)
+            {
+                GateTravelerImplant implant = GetGateTravelerImplant(pawn);
+                if (implant?.relationships == null)
+                {
+                    continue;
+                }
+
+                foreach (StargateRelation relationship in implant.relationships)
+                {
+                    if (relationship == null
+                        || relationship.pawnID != ghost.thingIDNumber
+                        || !StargatePawnIdentity.NamesMatch(relationship.pawnName, ghost.Name))
+                    {
+                        continue;
+                    }
+
+                    relationship.pawnID = live.thingIDNumber;
+                    relationship.pawnName = live.Name;
+                }
+
+                StargateRelationshipSnapshot.Deduplicate(implant.relationships);
+            }
+        }
+
         /// Removes dead world-pawn records that duplicate a living pawn. The
         /// ghost's implant snapshot and blood relations are merged into the
         /// live pawn before the record is deleted.
@@ -582,6 +682,7 @@ namespace BetterRimworlds.Stargate.Services
 
                 MergeGhostRelationships(live, ghost);
                 RetargetRelationsToLive(ghost, live);
+                RetargetSnapshotsToLive(ghost, live);
                 ClearGhostRelations(ghost);
 
                 Log.Message(
@@ -593,67 +694,6 @@ namespace BetterRimworlds.Stargate.Services
             }
 
             return ghosts.Count;
-        }
-
-        /// Destroyed pawns that are still in WorldPawns.AllPawnsDead and have no
-        /// Dead health state are reported as "Missing" in the social tab,
-        /// because vanilla checks Dead first and Destroyed second.
-        ///
-        /// A destroyed world pawn is not automatically a corpse, though. Stargate
-        /// transit despawns and destroys a traveller without ever running death
-        /// finalization, so every off-world Gate Traveler sits in this list while
-        /// still being alive. Marking those dead made the social tab report every
-        /// traveller as dead to their family instead of Missing.
-        ///
-        /// Only records that carry the GateTravelerImplant marker are therefore
-        /// left alone here. The implant is written exactly when a pawn enters the
-        /// gate buffer, so it means "this record is a traveller who may come
-        /// back", not "this pawn died". Genuine deaths of ordinary colonists are
-        /// still repaired as before.
-        public static int MarkDestroyedWorldPawnsDead()
-        {
-            int repaired = 0;
-
-            foreach (Pawn pawn in Find.WorldPawns.AllPawnsDead.ToList())
-            {
-                if (pawn == null || pawn.Dead || !pawn.Destroyed || pawn.health == null)
-                {
-                    continue;
-                }
-
-                // Generated missing-relation placeholders have no faction and
-                // exist solely to be reported as Missing.
-                if (pawn.Faction == null)
-                {
-                    continue;
-                }
-
-                // Off-world Gate Travelers must keep reporting as Missing until
-                // they either return through the gate or are confirmed dead by
-                // the game itself.
-                if (IsOffWorldGateTraveler(pawn))
-                {
-                    continue;
-                }
-
-                pawn.health.SetDead();
-                repaired++;
-
-                Log.Warning(
-                    $"[Stargate] Marked destroyed world pawn {pawn.LabelShortCap} "
-                    + $"({pawn.thingIDNumber}) dead so it no longer shows as Missing.");
-            }
-
-            return repaired;
-        }
-
-        /// A destroyed world pawn that still carries the GateTravelerImplant is a
-        /// traveller who left through the gate rather than a colonist who died.
-        /// The game keeps the implant on the record precisely so the relationships
-        /// can be rebuilt if the pawn returns.
-        private static bool IsOffWorldGateTraveler(Pawn pawn)
-        {
-            return GetGateTravelerImplant(pawn) != null;
         }
 
         public static bool ClearExistingWorldPawn(Pawn pawn)
@@ -685,6 +725,7 @@ namespace BetterRimworlds.Stargate.Services
 
             MergeGhostRelationships(pawn, pawnToRemove);
             RetargetRelationsToLive(pawnToRemove, pawn);
+            RetargetSnapshotsToLive(pawnToRemove, pawn);
 
             Log.Warning(
                 $"[Stargate] Removing dead world pawn record {pawnToRemove.LabelShortCap} "

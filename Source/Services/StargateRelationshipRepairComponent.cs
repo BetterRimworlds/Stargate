@@ -10,7 +10,10 @@ namespace BetterRimworlds.Stargate.Services
     public class StargateRelationshipRepairComponent : GameComponent
     {
         // Version 2 adds ghost world-pawn cleanup before relationship rebuild.
-        private const int CurrentRepairVersion = 2;
+        // Version 3 rebuilt snapshots with rename-proof identity.
+        // Version 4 narrows that identity to birth tick plus backstory, so
+        // unrelated same-named colonists are no longer treated as duplicates.
+        private const int CurrentRepairVersion = 4;
 
         private int repairVersion = 0;
 
@@ -32,11 +35,6 @@ namespace BetterRimworlds.Stargate.Services
             // Ghost detection is cheap and should run on every load, not only
             // once when a repair version is introduced.
             StargatePawnService.RemoveGhostWorldPawns();
-
-            // A destroyed dead-list record reports as Missing until its health
-            // state says Dead. This is safe to repeat on every load. Off-world
-            // Gate Travelers are skipped inside, so they keep reading as Missing.
-            StargatePawnService.MarkDestroyedWorldPawnsDead();
 
             // Run independently of the relationship repair version. A partner
             // can arrive after an older save has already completed its repair.

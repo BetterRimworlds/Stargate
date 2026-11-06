@@ -1,11 +1,56 @@
 using System.Collections.Generic;
 using System.Linq;
+using RimWorld;
 using Verse;
 
 namespace BetterRimworlds.Stargate.Services
 {
     internal static class StargateRelationshipSnapshot
     {
+        internal static List<StargateRelation> Capture(Pawn pawn, IEnumerable<Pawn> candidates)
+        {
+            var captured = new List<StargateRelation>();
+            if (pawn == null)
+            {
+                return captured;
+            }
+
+            foreach (DirectPawnRelation relation in pawn.relations?.DirectRelations
+                ?? new List<DirectPawnRelation>())
+            {
+                if (relation?.def == null || relation.otherPawn == null)
+                {
+                    continue;
+                }
+
+                captured.Add(new StargateRelation(relation.otherPawn, relation.def.defName, relation));
+            }
+
+            foreach (Pawn candidate in candidates ?? Enumerable.Empty<Pawn>())
+            {
+                if (candidate == null || candidate == pawn)
+                {
+                    continue;
+                }
+
+                foreach (DirectPawnRelation relation in candidate.relations?.DirectRelations
+                    ?? new List<DirectPawnRelation>())
+                {
+                    if (relation?.def?.defName != "Bond" || relation.otherPawn != pawn)
+                    {
+                        continue;
+                    }
+
+                    captured.Add(new StargateRelation(candidate, relation.def.defName, relation));
+                }
+            }
+
+            return captured
+                .GroupBy(relation => new { relation.pawnID, relation.relationship })
+                .Select(group => group.First())
+                .ToList();
+        }
+
         // Keep this list explicit: family relations and modded defs are not
         // mutually exclusive merely because they concern the same pawn.
         // Vanilla divorce/remarriage remove Spouse/ExSpouse respectively;
@@ -75,6 +120,22 @@ namespace BetterRimworlds.Stargate.Services
             // to the other pawn, independent of which snapshot rebuilds first.
             return HasConflict(pawn, counterpart, relationship)
                 || HasConflict(counterpart, pawn, relationship);
+        }
+
+        /// Collapses entries that ended up describing the same counterpart, for
+        /// example when a dead record was retargeted onto the living pawn whose
+        /// relation was already captured under the live ID.
+        internal static void Deduplicate(List<StargateRelation> relationships)
+        {
+            if (relationships == null || relationships.Count < 2)
+            {
+                return;
+            }
+
+            var seen = new HashSet<string>();
+            relationships.RemoveAll(relationship =>
+                relationship == null
+                || !seen.Add(relationship.pawnID + ":" + (relationship.relationship ?? string.Empty)));
         }
 
         private static bool HasConflict(Pawn pawn, Pawn counterpart, string relationship)

@@ -188,22 +188,36 @@ public static class StargateLoadIdRemapper
                 continue;
             }
 
-            List<PawnIdRemap> matchingCandidates = candidates.Where(candidate =>
-                (relationship.pawnGender == Gender.None
-                    || candidate.PawnGender == Gender.None
-                    || candidate.PawnGender == relationship.pawnGender)
-                && StargatePawnIdentity.NamesMatch(candidate.PawnName, relationship.pawnName)).ToList();
+            PawnIdRemap match;
 
-            // Preserve an exact full-name match when it uniquely identifies the
-            // target. Otherwise a shared old ID and first/nick names are
-            // insufficient when more than one inbound pawn fits.
-            List<PawnIdRemap> exactCandidates = matchingCandidates.Where(candidate =>
-                StargatePawnIdentity.NamesEqual(candidate.PawnName, relationship.pawnName)).ToList();
-            PawnIdRemap match = exactCandidates.Count == 1
-                ? exactCandidates[0]
-                : exactCandidates.Count > 1 || matchingCandidates.Count != 1
-                    ? null
-                    : matchingCandidates[0];
+            if (candidates.Count == 1)
+            {
+                // The saved ID is the strongest evidence available: exactly one
+                // inbound pawn held it, so this entry belongs to that pawn. A
+                // nickname or given-name change during transit must not strand
+                // the entry on an ID that is about to belong to someone else.
+                match = candidates[0];
+            }
+            else
+            {
+                List<PawnIdRemap> matchingCandidates = candidates.Where(candidate =>
+                    (relationship.pawnGender == Gender.None
+                        || candidate.PawnGender == Gender.None
+                        || candidate.PawnGender == relationship.pawnGender)
+                    && StargatePawnIdentity.NamesMatch(candidate.PawnName, relationship.pawnName)).ToList();
+
+                // Preserve an exact full-name match when it uniquely identifies
+                // the target. Otherwise a shared old ID and first/nick names are
+                // insufficient when more than one inbound pawn fits.
+                List<PawnIdRemap> exactCandidates = matchingCandidates.Where(candidate =>
+                    StargatePawnIdentity.NamesEqual(candidate.PawnName, relationship.pawnName)).ToList();
+
+                match = exactCandidates.Count == 1
+                    ? exactCandidates[0]
+                    : exactCandidates.Count > 1 || matchingCandidates.Count != 1
+                        ? null
+                        : matchingCandidates[0];
+            }
 
             if (match == null || relationship.pawnID == match.NewId)
             {

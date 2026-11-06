@@ -8,6 +8,7 @@
     <Compile Include="../../Source/Services/StargateRelationshipSnapshot.cs" Link="StargateRelationshipSnapshot.cs" />
     <Compile Include="../../Source/Services/StargatePawnIdentity.cs" Link="StargatePawnIdentity.cs" />
     <Compile Include="../../Source/Services/StargatePawnRelationRepair.cs" Link="StargatePawnRelationRepair.cs" />
+    <Compile Include="../../Source/StargateRelation.cs" Link="StargateRelation.cs" />
     <Compile Include="../../Source/Saving/StargateLoadIdRemapper.cs" Link="StargateLoadIdRemapper.cs" />
   </ItemGroup>
 </Project>
