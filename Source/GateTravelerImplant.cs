@@ -307,16 +307,6 @@ namespace BetterRimworlds.Stargate
                 return;
             }
 
-            if (directRelations.Count == 0)
-            {
-                if (allowEmpty)
-                {
-                    this.relationships = new List<StargateRelation>();
-                }
-
-                return;
-            }
-
             foreach (DirectPawnRelation rel in directRelations)
             {
                 if (rel?.def == null || rel.otherPawn == null)
@@ -326,6 +316,15 @@ namespace BetterRimworlds.Stargate
                 }
             }
 
+            var captured = Services.StargateRelationshipSnapshot.Capture(
+                this.pawn,
+                PawnsFinder.All_AliveOrDead);
+
+            if (captured.Count == 0 && !allowEmpty)
+            {
+                return;
+            }
+
             // A spawned pawn entering the gate has a complete live relation list,
             // so it is authoritative. Rebuild the snapshot from scratch instead of
             // merging, which also removes relation types that ended since the last
@@ -333,7 +332,7 @@ namespace BetterRimworlds.Stargate
             // Merging by live def cannot see a def that disappeared entirely.
             if (allowEmpty)
             {
-                this.RefreshRelationships();
+                this.relationships = captured;
                 return;
             }
 
@@ -343,30 +342,14 @@ namespace BetterRimworlds.Stargate
             // is the better source.
             this.relationships = Services.StargateRelationshipSnapshot.Merge(
                 this.relationships,
-                directRelations.Select(rel => new StargateRelation(rel.otherPawn, rel.def.defName, rel)));
+                captured);
         }
 
         private void RefreshRelationships()
         {
-            var directRelations = this.pawn?.relations?.DirectRelations;
-            var snapshot = new List<StargateRelation>();
-
-            if (directRelations != null)
-            {
-                foreach (DirectPawnRelation rel in directRelations)
-                {
-                    if (rel?.def == null || rel.otherPawn == null)
-                    {
-                        continue;
-                    }
-
-                    snapshot.Add(new StargateRelation(
-                        rel.otherPawn,
-                        rel.def.defName,
-                        rel
-                    ));
-                }
-            }
+            var snapshot = Services.StargateRelationshipSnapshot.Capture(
+                this.pawn,
+                PawnsFinder.All_AliveOrDead);
 
             // Replace the whole snapshot. A pawn may have several direct
             // relations of the same def (for example, two Parent relations),
