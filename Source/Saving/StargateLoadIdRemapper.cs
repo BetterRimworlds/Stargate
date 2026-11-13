@@ -1,6 +1,8 @@
 // ==== Source/Saving/StargateLoadIdRemapper.cs ====
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using RimWorld;
 using Verse;
@@ -17,10 +19,13 @@ namespace BetterRimworlds.Stargate.Saving;
 ///   Cannot register GateTravelerImplant ... id=Hediff_98472
 ///   Id already used by GateTravelerImplant ...
 ///
-/// Always reassign imported hediff loadIDs from the destination world's
-/// sequence so future GetNextHediffID() values cannot reuse them.
+/// Always reassign imported hediff and gene loadIDs from the destination world's
+/// sequences so future allocations cannot reuse them.
 public static class StargateLoadIdRemapper
 {
+    private static readonly FieldInfo NextGeneIdField = typeof(UniqueIDsManager)
+        .GetField("nextGeneID", BindingFlags.Instance | BindingFlags.NonPublic);
+
     /// Describes one inbound pawn whose numeric ID changed. The saved name is
     /// included so a relationship snapshot can be updated only when it really
     /// points at that pawn, not at an unrelated thing that reused the old ID.
@@ -55,14 +60,70 @@ public static class StargateLoadIdRemapper
         if (Find.UniqueIDsManager == null)
         {
             Log.Warning(
-                "[Stargate] Cannot remap imported hediff loadIDs: UniqueIDsManager is null."
+                "[Stargate] Cannot remap imported loadIDs: UniqueIDsManager is null."
             );
             return;
         }
 
+        List<Thing> imported = things.ToList();
+        List<Gene> importedGenes = imported.Select(thing => thing is Pawn pawn
+                ? pawn : (thing as Corpse)?.InnerPawn)
+            .Where(pawn => pawn?.genes != null)
+            .SelectMany(pawn => pawn.genes.GenesListForReading)
+            .Where(gene => gene != null).Distinct().ToList();
+
+        if (importedGenes.Count > 0)
+        {
+            // Older imports may already have left IDs above the destination's
+            // counter. Move past every occupied ID, not just today's collisions,
+            // so later vanilla allocations remain safe too. Include the inbound
+            // IDs to give every imported gene a genuinely fresh identity.
+            int highestId = importedGenes.Max(gene => gene.loadID);
+            foreach (Pawn pawn in PawnsFinder.All_AliveOrDead.Concat(Find.WorldPawns.AllPawnsAliveOrDead))
+            {
+                if (pawn?.genes == null)
+                {
+                    continue;
+                }
+
+                foreach (Gene gene in pawn.genes.GenesListForReading)
+                {
+                    if (gene != null && gene.loadID > highestId)
+                    {
+                        highestId = gene.loadID;
+                    }
+                }
+            }
+
+            if (NextGeneIdField == null || NextGeneIdField.FieldType != typeof(int))
+            {
+                throw new InvalidOperationException("[Stargate] Cannot safely remap genes: UniqueIDsManager.nextGeneID is unavailable.");
+            }
+
+            int currentNextId = (int)NextGeneIdField.GetValue(Find.UniqueIDsManager);
+            long nextId = Math.Max((long)currentNextId, (long)highestId + 1);
+            // Vanilla resets the counter to zero when incrementing to MaxValue.
+            // Check in long arithmetic before changing any IDs or the counter,
+            // and reserve room for one subsequent vanilla allocation too.
+            if (currentNextId < 0 || nextId + importedGenes.Count >= int.MaxValue - 1L)
+            {
+                throw new InvalidOperationException("[Stargate] Cannot safely remap genes: the gene ID sequence is exhausted.");
+            }
+
+            // Advance in constant time rather than consuming potentially billions
+            // of IDs. Still allocate every assigned ID through the game manager.
+            NextGeneIdField.SetValue(Find.UniqueIDsManager, (int)nextId);
+            foreach (Gene gene in importedGenes)
+            {
+                gene.loadID = Find.UniqueIDsManager.GetNextGeneID();
+            }
+
+            Log.Message($"[Stargate] Remapped {importedGenes.Count} gene loadID(s) for imported Stargate cargo.");
+        }
+
         int remappedCount = 0;
 
-        foreach (Thing thing in things)
+        foreach (Thing thing in imported)
         {
             remappedCount += RemapThingTree(thing);
         }

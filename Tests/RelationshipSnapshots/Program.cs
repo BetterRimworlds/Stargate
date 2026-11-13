@@ -251,6 +251,112 @@ if (captured.Count(r => r.relationship == "Bond") != 2)
     throw new Exception("Duplicate inbound bond edges must be collapsed");
 Console.WriteLine("Passed inbound bonded-pet capture cases.");
 
+// Gene IDs must be fresh for both gene lists, distinct imported pawns sharing
+// IDs, and corpse inner pawns. A destination ID above its counter models an
+// older import; it must remain safe even after future vanilla allocations.
+Find.UniqueIDsManager = new();
+var resident = new Pawn { genes = new() };
+resident.genes.Endogenes.Add(new Gene { loadID = 3010 });
+var worldResident = new Pawn { genes = new() };
+worldResident.genes.Xenogenes.Add(new Gene { loadID = 3020 });
+PawnsFinder.Pawns = new[] { resident };
+Find.WorldPawns.Pawns = new[] { worldResident };
+var inboundA = new Pawn { genes = new(), health = null };
+var inboundB = new Pawn { genes = new() };
+var deadInbound = new Pawn { genes = new() };
+inboundA.genes.Endogenes.Add(new Gene { loadID = 3030 });
+inboundA.genes.Xenogenes.Add(new Gene { loadID = 3031 });
+inboundB.genes.Endogenes.Add(new Gene { loadID = 3030 });
+deadInbound.genes.Xenogenes.Add(new Gene { loadID = 3031 });
+inboundB.health.hediffSet.hediffs.Add(new Hediff { loadID = 88 });
+var importedGenes = new[] { inboundA, inboundB, deadInbound }
+    .SelectMany(p => p.genes.GenesListForReading).ToList();
+inboundB.genes.Endogenes.Add(null);
+StargateLoadIdRemapper.RemapImportedThingLoadIds(new Thing[]
+{
+    inboundA, inboundB, new Corpse { InnerPawn = deadInbound },
+    inboundA, null, new Thing(), new Corpse(), new Pawn()
+});
+if (importedGenes.Select(g => g.loadID).Distinct().Count() != 4
+    || importedGenes.Any(g => g.loadID <= 3031)
+    || resident.genes.Endogenes[0].loadID != 3010
+    || worldResident.genes.Xenogenes[0].loadID != 3020
+    || Find.UniqueIDsManager.GetNextGeneID() <= importedGenes.Max(g => g.loadID)
+    || inboundB.health.hediffSet.hediffs[0].loadID == 88)
+    throw new Exception("Imported genes must get fresh allocator IDs without changing destination genes or omitting hediffs");
+var geneIds = importedGenes.Select(g => g.loadID).ToArray();
+Find.UniqueIDsManager = null;
+StargateLoadIdRemapper.RemapImportedThingLoadIds(new Thing[] { inboundA });
+StargateLoadIdRemapper.RemapImportedThingLoadIds(null);
+if (!importedGenes.Select(g => g.loadID).SequenceEqual(geneIds))
+    throw new Exception("Missing allocator must leave imported gene IDs unchanged");
+Find.UniqueIDsManager = new();
+PawnsFinder.Pawns = Array.Empty<Pawn>();
+Find.WorldPawns.Pawns = Array.Empty<Pawn>();
+Console.WriteLine("Passed imported gene loadID cases.");
+
+// Exercise each destination scan independently above the inbound maximum.
+foreach (bool inWorld in new[] { false, true })
+{
+    Find.UniqueIDsManager = new();
+    var destination = new Pawn { genes = new() };
+    destination.genes.Endogenes.Add(new Gene { loadID = 1000000000 });
+    PawnsFinder.Pawns = inWorld ? Array.Empty<Pawn>() : new[] { destination };
+    Find.WorldPawns.Pawns = inWorld ? new[] { destination } : Array.Empty<Pawn>();
+    var incoming = new Pawn { genes = new() };
+    incoming.genes.Xenogenes.Add(new Gene { loadID = 4 });
+    StargateLoadIdRemapper.RemapImportedThingLoadIds(new[] { incoming });
+    if (incoming.genes.Xenogenes[0].loadID != 1000000001
+        || destination.genes.Endogenes[0].loadID != 1000000000
+        || Find.UniqueIDsManager.GeneAllocationCount != 1
+        || Find.UniqueIDsManager.GetNextGeneID() != 1000000002)
+        throw new Exception("Destination IDs above incoming IDs must advance the actual allocator in constant time");
+}
+PawnsFinder.Pawns = Array.Empty<Pawn>();
+Find.WorldPawns.Pawns = Array.Empty<Pawn>();
+
+// High but usable inbound IDs must not require a linear allocator walk.
+Find.UniqueIDsManager = new();
+var highIncoming = new Pawn { genes = new() };
+highIncoming.genes.Endogenes.Add(new Gene { loadID = int.MaxValue - 100 });
+StargateLoadIdRemapper.RemapImportedThingLoadIds(new[] { highIncoming });
+if (highIncoming.genes.Endogenes[0].loadID != int.MaxValue - 99
+    || Find.UniqueIDsManager.GeneAllocationCount != 1
+    || Find.UniqueIDsManager.GetNextGeneID() != int.MaxValue - 98)
+    throw new Exception("High imported IDs must advance the counter directly without wrapping");
+
+// Mirror the game's wrap boundary in the double, then verify refusal is atomic
+// for exhausted inbound IDs, exhausted counters, and insufficient batch space.
+var wrapManager = new UniqueIDsManager(int.MaxValue - 1);
+if (wrapManager.GetNextGeneID() != int.MaxValue - 1 || wrapManager.NextGeneId != 0)
+    throw new Exception("Allocator double must mirror vanilla's reset threshold");
+foreach (var exhausted in new[]
+{
+    (Saved: int.MaxValue, Next: 3000, Count: 1),
+    (Saved: int.MaxValue - 1, Next: 3000, Count: 1),
+    (Saved: 4, Next: int.MaxValue - 1, Count: 1),
+    (Saved: 4, Next: int.MaxValue, Count: 1),
+    (Saved: 4, Next: int.MaxValue - 3, Count: 2),
+    (Saved: 4, Next: -1, Count: 1)
+})
+{
+    Find.UniqueIDsManager = new(exhausted.Next);
+    var incoming = new Pawn { genes = new() };
+    for (int i = 0; i < exhausted.Count; i++)
+        incoming.genes.Endogenes.Add(new Gene { loadID = exhausted.Saved });
+    incoming.health.hediffSet.hediffs.Add(new Hediff { loadID = 88 });
+    bool refused = false;
+    try { StargateLoadIdRemapper.RemapImportedThingLoadIds(new[] { incoming }); }
+    catch (InvalidOperationException error) when (error.Message.Contains("sequence is exhausted")) { refused = true; }
+    if (!refused || Find.UniqueIDsManager.GeneAllocationCount != 0
+        || Find.UniqueIDsManager.NextGeneId != exhausted.Next
+        || incoming.genes.Endogenes.Any(g => g.loadID != exhausted.Saved)
+        || incoming.health.hediffSet.hediffs[0].loadID != 88)
+        throw new Exception("Exhausted gene ID ranges must fail before mutating IDs or resetting the allocator");
+}
+Find.UniqueIDsManager = new();
+Console.WriteLine("Passed destination-high, large-ID, and allocator exhaustion cases.");
+
 namespace RimWorld
 {
     public enum Gender { None, Male, Female }
@@ -297,6 +403,14 @@ namespace Verse
         public HealthTracker health = new();
         public Pawn_StoryTracker story = new();
         public AgeTracker ageTracker = new();
+        public Pawn_GeneTracker genes;
+    }
+    public class Gene { public int loadID; }
+    public class Pawn_GeneTracker
+    {
+        public List<Gene> Endogenes = new();
+        public List<Gene> Xenogenes = new();
+        public List<Gene> GenesListForReading => Endogenes.Concat(Xenogenes).ToList();
     }
     public class AgeTracker { public long BirthAbsTicks; }
     public class Pawn_StoryTracker
@@ -325,12 +439,24 @@ namespace Verse
     {
         private int nextThing = 1000;
         private int nextHediff = 2000;
+        private int nextGeneID;
+        public UniqueIDsManager(int nextGene = 3000) { nextGeneID = nextGene; }
+        public int GeneAllocationCount { get; private set; }
+        public int NextGeneId => nextGeneID;
         public int GetNextThingID() => nextThing++;
         public int GetNextHediffID() => nextHediff++;
+        public int GetNextGeneID()
+        {
+            GeneAllocationCount++;
+            int result = nextGeneID;
+            nextGeneID++;
+            if (nextGeneID == int.MaxValue) nextGeneID = 0;
+            return result;
+        }
     }
     public static class Find { public static UniqueIDsManager UniqueIDsManager = new(); public static WorldPawns WorldPawns = new(); }
-    public static class PawnsFinder { public static IEnumerable<Pawn> All_AliveOrDead => Array.Empty<Pawn>(); }
-    public class WorldPawns { public IEnumerable<Pawn> AllPawnsAliveOrDead => Array.Empty<Pawn>(); }
+    public static class PawnsFinder { public static IEnumerable<Pawn> Pawns = Array.Empty<Pawn>(); public static IEnumerable<Pawn> All_AliveOrDead => Pawns; }
+    public class WorldPawns { public IEnumerable<Pawn> Pawns = Array.Empty<Pawn>(); public IEnumerable<Pawn> AllPawnsAliveOrDead => Pawns; }
     public static class Prefs { public static bool DevMode; }
     public class Pawn_RelationsTracker
     {
