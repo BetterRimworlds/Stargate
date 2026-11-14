@@ -1,35 +1,51 @@
-using System.Reflection;
 using RimWorld;
-using RimWorld.Planet;
 using Verse;
 
 namespace BetterRimworlds.Stargate
 {
-    public class StargateRelation: IExposable
+    /// One relationship row, keyed exclusively by numeric ThingIDs.
+    ///
+    /// Both endpoints are stored so a traveler's implant can carry the other
+    /// side of a relationship it does not own itself (for example a parent's
+    /// implant can carry the child -> parent rows, and a child's implant can
+    /// carry both Parent rows). Names, genders and backstories are never used
+    /// for matching.
+    public class StargateRelation : IExposable
     {
-        public int pawnID;
-        public Name pawnName;
-        public Gender pawnGender;
+        /// ThingID of the pawn that owns this relationship row.
+        /// -1 means "the owner of the implant this row is stored on" and is only
+        /// used when loading snapshots written by older builds.
+        public int ownerId = -1;
+
+        /// ThingID of the other pawn. Serialized as "pawn" so old snapshots
+        /// (and their numeric target) still load.
+        public int otherId = -1;
+
         public string relationship;
 
         public StargateRelation()
         {
         }
 
-        public void ExposeData()
+        public StargateRelation(int ownerId, int otherId, string relationship)
         {
-            Scribe_Values.Look(ref pawnID, "pawn");
-            Scribe_Deep.Look(ref pawnName, "name");
-            Scribe_Values.Look(ref pawnGender, "gender");
-            Scribe_Values.Look(ref relationship, "relationship");
-        }
-
-        public StargateRelation(Pawn pawn, string relationship, DirectPawnRelation realRelationship)
-        {
-            this.pawnID = pawn.thingIDNumber;
-            this.pawnName = pawn.Name;
-            this.pawnGender = pawn.gender;
+            this.ownerId = ownerId;
+            this.otherId = otherId;
             this.relationship = relationship;
         }
+
+        public void ExposeData()
+        {
+            Scribe_Values.Look(ref this.ownerId, "owner", -1);
+            Scribe_Values.Look(ref this.otherId, "pawn", -1);
+            Scribe_Values.Look(ref this.relationship, "relationship");
+        }
+
+        public StargateRelation Clone()
+        {
+            return new StargateRelation(this.ownerId, this.otherId, this.relationship);
+        }
+
+        public string Key => this.ownerId + ":" + this.otherId + ":" + (this.relationship ?? string.Empty);
     }
 }

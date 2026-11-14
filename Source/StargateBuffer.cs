@@ -142,11 +142,6 @@ namespace BetterRimworlds.Stargate
                 }
             }
 
-            // A pawn entering from the map still has its live relations. A pawn
-            // re-added after a failed placement has already had them cleared for
-            // rematerialization, so only snapshot genuine map entries.
-            bool wasSpawned = item.Spawned;
-
             // Clear its existing Holder (the actual Stargate).
             item.holdingOwner = null;
             if (!base.TryAdd(item, canMergeWithExistingStacks))
@@ -158,10 +153,9 @@ namespace BetterRimworlds.Stargate
             {
                 GateTravelerImplant implant = StargatePawnService.AttachGateTravelerImplant(pawnInBuffer);
 
-                if (wasSpawned)
-                {
-                    implant?.RefreshRelationshipsForStargateEntry(allowEmpty: true);
-                }
+                // Snapshot BOTH sides of every relationship before the pawn is
+                // serialized into the buffer.
+                implant?.CaptureRelationships();
             }
 
             if (item.Spawned)
@@ -226,16 +220,6 @@ namespace BetterRimworlds.Stargate
             this.Clear();
         }
 
-        public void RebuildRelationships()
-        {
-            StargatePawnService.RebuildRelationships();
-        }
-
-        public static Pawn GenerateMissingRelationshipRecord(int thingID, Name pawnName, Gender pawnGender)
-        {
-            return StargatePawnService.GenerateMissingRelationshipRecord(thingID, pawnName, pawnGender);
-        }
-
         private void PreparePawnsForStargateSerialization()
         {
             foreach (Thing thing in this.InnerListForReading)
@@ -267,15 +251,6 @@ namespace BetterRimworlds.Stargate
             }
         }
 
-        public static bool ClearExistingWorldPawn(Pawn pawn)
-        {
-            // Only the genuine returning traveler's dead/placeholder record may
-            // be cleared. An unrelated destination pawn that happens to share
-            // the origin-world ID must stay in the world so RemapCollidingPawnThingIds
-            // sees the collision and gives the incoming pawn a new ID.
-            return StargatePawnService.ClearExistingWorldPawn(pawn);
-        }
-
         public bool isOffworldTeleportEvent()
         {
             return System.IO.File.Exists(this.StargateBufferFilePath);
@@ -305,62 +280,39 @@ namespace BetterRimworlds.Stargate
 
             List<Pawn> inboundPawns = inboundBuffer.OfType<Pawn>().ToList();
 
-            // Remove matching dead world-pawn records first so a returning
-            // traveler can keep their original ID when it is still available.
-            // ClearExistingWorldPawn matches identity (name, gender and def),
-            // not just the reused ID, so an unrelated dead pawn stays put and
-            // the collision scan below remaps the incoming pawn instead.
-            foreach (Pawn pawn in inboundPawns)
-            {
-                ClearExistingWorldPawn(pawn);
-            }
+            // ThingID is the identity. A live duplicate in this save gets a
+            // "[dupe]" name and a fresh ThingID; a dead stale record is removed
+            // so the traveler keeps its own ThingID.
+            Dictionary<int, int> idRemaps = PawnThingIdClashPolicy.ResolveInboundClashes(inboundPawns);
+            PawnThingIdClashPolicy.ApplyRemapsToImplants(inboundPawns, idRemaps);
 
-            // Cross-world buffers carry IDs from the origin save. If an ID is
-            // already used here, give the incoming pawn a destination-world ID
-            // instead of letting two pawns share one ID.
-            StargateLoadIdRemapper.RemapCollidingPawnThingIds(
-                inboundPawns,
-                out List<StargateLoadIdRemapper.PawnIdRemap> pawnIdRemaps);
-
+            // Restore both sides of every stored relationship by ThingID.
+            Dictionary<int, Pawn> lookup = StargateRelationshipService.BuildLookup(inboundPawns);
             foreach (Pawn pawn in inboundPawns)
             {
                 GateTravelerImplant implant = pawn.health?.hediffSet?.hediffs
                     .OfType<GateTravelerImplant>()
                     .FirstOrDefault();
 
-                // A co-traveler's snapshot still holds the origin-world ID. Update
-                // it before merging live relations, otherwise a remapped parent or
-                // child is either dropped or resolved to an unrelated pawn.
-                if (implant?.relationships != null && pawnIdRemaps.Count > 0)
+                if (implant == null)
                 {
-                    int updatedRelationshipIds =
-                        StargateLoadIdRemapper.ApplyPawnIdRemapsToRelationships(
-                            implant.relationships,
-                            pawnIdRemaps);
-
-                    if (updatedRelationshipIds > 0)
-                    {
-                        Log.Message(
-                            $"[Stargate] Updated {updatedRelationshipIds} relationship ID(s) "
-                            + $"for {pawn.LabelShortCap} after remapping co-travelers."
-                        );
-                    }
+                    continue;
                 }
 
-                if (implant != null && pawnIdRemaps.Count > 0)
-                {
-                    StargatePsychicBondService.ApplyPawnIdRemapsToSnapshots(
-                        new[] { implant }, pawnIdRemaps);
-                }
+                implant.MergeLiveRelationships();
+                int restored = implant.RestoreRelationships(lookup);
 
-                // The pawns loaded from the buffer file still have the direct
-                // relations they had when they stepped through the gate. Capture
-                // them now, before rematerialization replaces the relations
-                // tracker, so any relations changed since the last transit are
-                // not lost and stale snapshots are repaired. This also records
-                // any thingIDs remapped above.
-                implant?.RefreshRelationshipsForStargateEntry();
+                if (restored > 0)
+                {
+                    Log.Message(
+                        $"[Stargate] Restored {restored} relationship row(s) for "
+                        + $"{pawn.LabelShortCap} ({pawn.thingIDNumber}) by ThingID."
+                    );
+                }
             }
+
+            StargateRelationshipService.RepairAllDirectRelations();
+            StargateRelationshipLedger.MarkDirty();
 
             // Log.Warning("Number of items in the wormhole: " + inboundBuffer.Count);
 

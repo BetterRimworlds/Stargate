@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants>RIMWORLD16</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Source/StargateRelation.cs" Link="StargateRelation.cs" />
+    <Compile Include="../../Source/Services/StargateTravelIdentity.cs" Link="StargateTravelIdentity.cs" />
+    <Compile Include="../../Source/Services/StargateRelationshipService.cs" Link="StargateRelationshipService.cs" />
+    <Compile Include="../../Source/Saving/PawnThingIdClashPolicy.cs" Link="PawnThingIdClashPolicy.cs" />
+  </ItemGroup>
+</Project>

@@ -1,4 +1,5 @@
 // ==== Source/GateTravelerImplant.cs ====
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using RimWorld;
@@ -18,8 +19,8 @@ namespace BetterRimworlds.Stargate
         }
     }
 
-    /// Tracks a pawn's true lived time, suspended time, and relationships
-    /// across Stargate transits and CryoRegenesis de-aging events.
+    /// Tracks a pawn's true lived time and suspended time across Stargate
+    /// transits and CryoRegenesis de-aging events.
     ///
     /// Vanilla biological age is unreliable once CryoRegenesis enters the
     /// picture, so this implant maintains an independent ledger:
@@ -33,13 +34,17 @@ namespace BetterRimworlds.Stargate
     ///   2. Exit from the Stargate buffer   (RecordStargateBufferExit)
     public partial class GateTravelerImplant : Hediff_Implant
     {
+        // ThingID-keyed relationship rows for both sides of every relationship
+        // that touched this pawn at gate-entry time. No names or backstories
+        // are stored or consulted.
         public List<StargateRelation> relationships = new List<StargateRelation>();
 
-        // Pawn-free identity snapshot used to restore a Biotech psychic bond
-        // after Scribe references are lost across worlds.
-        public Services.StargatePsychicBondSnapshot psychicBondSnapshot;
-        public bool psychicBondSnapshotInitialized;
-        public bool psychicBondSnapshotCleared;
+        // Stable identity for this physical traveller. It is assigned once,
+        // before the pawn is serialized into Stargate.xml, and travels with the
+        // implant. The destroyed world-pawn record left behind by TransmitContents
+        // carries the same value, so an arriving pawn can prove which stale
+        // record is its own departure copy without relying on mutable names.
+        public string travelerId;
 
         // True lived-time ledger.
         // True once the implant has created its initial lived-time snapshot.
@@ -76,9 +81,7 @@ namespace BetterRimworlds.Stargate
                 LookMode.Deep
             );
 
-            Scribe_Deep.Look(ref this.psychicBondSnapshot, "psychicBondSnapshot");
-            Scribe_Values.Look(ref this.psychicBondSnapshotInitialized, "psychicBondSnapshotInitialized", false);
-            Scribe_Values.Look(ref this.psychicBondSnapshotCleared, "psychicBondSnapshotCleared", false);
+            Scribe_Values.Look(ref this.travelerId, "travelerId");
 
             Scribe_Values.Look(ref this.aliveYearsInitialized, "aliveYearsInitialized", false);
             Scribe_Values.Look(ref this.consciousAliveTicks, "consciousAliveTicks", 0L);
@@ -94,11 +97,45 @@ namespace BetterRimworlds.Stargate
             this.ExposeResearchData();
         }
 
-        public override void PostMake()
+        /// Replaces this implant's snapshot with both sides of every
+        /// relationship the pawn currently has.
+        public void CaptureRelationships()
         {
-            base.PostMake();
+            if (this.pawn?.relations == null)
+            {
+                return;
+            }
 
-            this.RefreshRelationships();
+            Services.StargateTravelIdentity.EnsureTravelerId(this);
+
+            this.relationships = Services.StargateRelationshipService.Capture(
+                this.pawn,
+                PawnsFinder.All_AliveOrDead);
+        }
+
+        /// Adds any locally resolvable live relation that is not yet in the
+        /// snapshot. Used on arrival before restoring, so nothing local is lost.
+        public void MergeLiveRelationships()
+        {
+            if (this.pawn?.relations == null)
+            {
+                return;
+            }
+
+            List<StargateRelation> live = Services.StargateRelationshipService.Capture(
+                this.pawn,
+                PawnsFinder.All_AliveOrDead);
+
+            this.relationships ??= new List<StargateRelation>();
+            Services.StargateRelationshipService.MergeInto(this.relationships, live);
+            Services.StargateRelationshipService.Deduplicate(this.relationships);
+        }
+
+        /// Re-adds every snapshot row whose two endpoints exist in this save.
+        /// Rows pointing at absent pawns are retained for a future world.
+        public int RestoreRelationships(IReadOnlyDictionary<int, Pawn> lookup)
+        {
+            return Services.StargateRelationshipService.RestoreAll(this.pawn, lookup);
         }
 
         public void RecordStargateBufferEntry()
@@ -107,8 +144,6 @@ namespace BetterRimworlds.Stargate
             {
                 return;
             }
-
-            Services.StargatePsychicBondService.CaptureBeforeStargateEntry(this);
 
             long currentBiologicalTicks = this.pawn.ageTracker.AgeBiologicalTicks;
             long currentChronologicalTicks = this.pawn.ageTracker.AgeChronologicalTicks;
@@ -287,74 +322,6 @@ namespace BetterRimworlds.Stargate
         {
             this.lastKnownBiologicalAgeTicks = currentBiologicalTicks;
             this.lastKnownChronologicalAgeTicks = currentChronologicalTicks;
-        }
-
-        /// Refreshes the travel snapshot from the pawn's current direct relations.
-        /// Called before the relations tracker is replaced during rematerialization.
-        /// <param name="allowEmpty">
-        /// When true, the live relation list replaces the saved snapshot, including
-        /// clearing it when empty (used when a pawn genuinely enters the gate).
-        /// When false, an empty or unresolved list leaves the saved snapshot intact
-        /// (used while loading a buffer, where cross-world references may not
-        /// resolve).
-        /// </param>
-        public void RefreshRelationshipsForStargateEntry(bool allowEmpty = false)
-        {
-            var directRelations = this.pawn?.relations?.DirectRelations;
-
-            if (directRelations == null)
-            {
-                return;
-            }
-
-            foreach (DirectPawnRelation rel in directRelations)
-            {
-                if (rel?.def == null || rel.otherPawn == null)
-                {
-                    Log.Warning($"Skipping relationship refresh for {this.pawn.LabelShort}; a direct relation did not resolve.");
-                    return;
-                }
-            }
-
-            var captured = Services.StargateRelationshipSnapshot.Capture(
-                this.pawn,
-                PawnsFinder.All_AliveOrDead);
-
-            if (captured.Count == 0 && !allowEmpty)
-            {
-                return;
-            }
-
-            // A spawned pawn entering the gate has a complete live relation list,
-            // so it is authoritative. Rebuild the snapshot from scratch instead of
-            // merging, which also removes relation types that ended since the last
-            // transit (for example, a Spouse that became an ExSpouse on divorce).
-            // Merging by live def cannot see a def that disappeared entirely.
-            if (allowEmpty)
-            {
-                this.relationships = captured;
-                return;
-            }
-
-            // Buffer loads and world-pawn repairs may see an incomplete live list
-            // (for example, only the father of a two-parent child), so merge into
-            // the saved snapshot instead of replacing it. In that case the snapshot
-            // is the better source.
-            this.relationships = Services.StargateRelationshipSnapshot.Merge(
-                this.relationships,
-                captured);
-        }
-
-        private void RefreshRelationships()
-        {
-            var snapshot = Services.StargateRelationshipSnapshot.Capture(
-                this.pawn,
-                PawnsFinder.All_AliveOrDead);
-
-            // Replace the whole snapshot. A pawn may have several direct
-            // relations of the same def (for example, two Parent relations),
-            // so keep every entry instead of merging by def name.
-            this.relationships = snapshot;
         }
     }
 }

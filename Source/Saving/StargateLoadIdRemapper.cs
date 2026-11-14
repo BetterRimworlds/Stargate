@@ -26,30 +26,6 @@ public static class StargateLoadIdRemapper
     private static readonly FieldInfo NextGeneIdField = typeof(UniqueIDsManager)
         .GetField("nextGeneID", BindingFlags.Instance | BindingFlags.NonPublic);
 
-    /// Describes one inbound pawn whose numeric ID changed. The saved name is
-    /// included so a relationship snapshot can be updated only when it really
-    /// points at that pawn, not at an unrelated thing that reused the old ID.
-    public sealed class PawnIdRemap
-    {
-        public readonly int PreviousId;
-        public readonly int NewId;
-        public readonly Name PawnName;
-        public readonly Gender PawnGender;
-
-        public PawnIdRemap(int previousId, int newId, Name pawnName)
-            : this(previousId, newId, pawnName, Gender.None)
-        {
-        }
-
-        public PawnIdRemap(int previousId, int newId, Name pawnName, Gender pawnGender)
-        {
-            this.PreviousId = previousId;
-            this.NewId = newId;
-            this.PawnName = pawnName;
-            this.PawnGender = pawnGender;
-        }
-    }
-
     public static void RemapImportedThingLoadIds(IEnumerable<Thing> things)
     {
         if (things == null)
@@ -66,6 +42,8 @@ public static class StargateLoadIdRemapper
         }
 
         List<Thing> imported = things.ToList();
+        // Genes exist only from RimWorld 1.4 (Biotech) onward.
+#if !RIMWORLD12 && !RIMWORLD13
         List<Gene> importedGenes = imported.Select(thing => thing is Pawn pawn
                 ? pawn : (thing as Corpse)?.InnerPawn)
             .Where(pawn => pawn?.genes != null)
@@ -120,6 +98,7 @@ public static class StargateLoadIdRemapper
 
             Log.Message($"[Stargate] Remapped {importedGenes.Count} gene loadID(s) for imported Stargate cargo.");
         }
+#endif
 
         int remappedCount = 0;
 
@@ -134,162 +113,6 @@ public static class StargateLoadIdRemapper
                 $"[Stargate] Remapped {remappedCount} hediff loadID(s) for imported Stargate cargo."
             );
         }
-    }
-
-    /// Gives imported pawns a destination-world thingIDNumber when their saved ID
-    /// is already used by another pawn. Cross-world buffers carry IDs from the
-    /// origin save's sequence, which can collide with unrelated pawns here.
-    public static int RemapCollidingPawnThingIds(IEnumerable<Pawn> importedPawns)
-    {
-        return RemapCollidingPawnThingIds(importedPawns, out _);
-    }
-
-    public static int RemapCollidingPawnThingIds(
-        IEnumerable<Pawn> importedPawns,
-        out List<PawnIdRemap> remaps)
-    {
-        remaps = new List<PawnIdRemap>();
-
-        if (importedPawns == null || Find.UniqueIDsManager == null)
-        {
-            return 0;
-        }
-
-        List<Pawn> inbound = importedPawns.Where(pawn => pawn != null).ToList();
-
-        if (inbound.Count == 0)
-        {
-            return 0;
-        }
-
-        // Pawn.GetHashCode() uses thingIDNumber, so use reference identity: two
-        // distinct imported pawns with the same ID must still both be considered.
-        var inboundSet = new HashSet<Pawn>(inbound, ReferenceEqualityComparer.Instance);
-        var usedIds = new HashSet<int>();
-
-        foreach (Pawn pawn in PawnsFinder.All_AliveOrDead)
-        {
-            if (pawn != null && !inboundSet.Contains(pawn))
-            {
-                usedIds.Add(pawn.thingIDNumber);
-            }
-        }
-
-        foreach (Pawn pawn in Find.WorldPawns.AllPawnsAliveOrDead)
-        {
-            if (pawn != null && !inboundSet.Contains(pawn))
-            {
-                usedIds.Add(pawn.thingIDNumber);
-            }
-        }
-
-        int remappedCount = 0;
-
-        foreach (Pawn pawn in inbound)
-        {
-            if (usedIds.Add(pawn.thingIDNumber))
-            {
-                continue;
-            }
-
-            int previousId = pawn.thingIDNumber;
-            int newId;
-
-            do
-            {
-                newId = Find.UniqueIDsManager.GetNextThingID();
-            }
-            while (!usedIds.Add(newId));
-
-            pawn.thingIDNumber = newId;
-            remaps.Add(new PawnIdRemap(previousId, newId, pawn.Name, pawn.gender));
-            remappedCount++;
-
-            Log.Warning(
-                $"[Stargate] Remapped duplicate pawn thingID {previousId} -> {newId} " +
-                $"({pawn.LabelShortCap}) to avoid cross-world ID collisions."
-            );
-        }
-
-        return remappedCount;
-    }
-
-    /// Rewrites snapshot relation IDs after their pawns were remapped. A
-    /// name check prevents a relation from being reassigned to a different
-    /// pawn that merely shared the old numeric ID.
-    public static int ApplyPawnIdRemapsToRelationships(
-        IEnumerable<StargateRelation> relationships,
-        IReadOnlyList<PawnIdRemap> remaps)
-    {
-        if (relationships == null || remaps == null || remaps.Count == 0)
-        {
-            return 0;
-        }
-
-        var remapsByPreviousId = new Dictionary<int, List<PawnIdRemap>>();
-
-        foreach (PawnIdRemap remap in remaps)
-        {
-            if (!remapsByPreviousId.TryGetValue(remap.PreviousId, out List<PawnIdRemap> candidates))
-            {
-                candidates = new List<PawnIdRemap>();
-                remapsByPreviousId[remap.PreviousId] = candidates;
-            }
-
-            candidates.Add(remap);
-        }
-
-        int updatedCount = 0;
-
-        foreach (StargateRelation relationship in relationships)
-        {
-            if (relationship == null
-                || !remapsByPreviousId.TryGetValue(relationship.pawnID, out List<PawnIdRemap> candidates))
-            {
-                continue;
-            }
-
-            PawnIdRemap match;
-
-            if (candidates.Count == 1)
-            {
-                // The saved ID is the strongest evidence available: exactly one
-                // inbound pawn held it, so this entry belongs to that pawn. A
-                // nickname or given-name change during transit must not strand
-                // the entry on an ID that is about to belong to someone else.
-                match = candidates[0];
-            }
-            else
-            {
-                List<PawnIdRemap> matchingCandidates = candidates.Where(candidate =>
-                    (relationship.pawnGender == Gender.None
-                        || candidate.PawnGender == Gender.None
-                        || candidate.PawnGender == relationship.pawnGender)
-                    && StargatePawnIdentity.NamesMatch(candidate.PawnName, relationship.pawnName)).ToList();
-
-                // Preserve an exact full-name match when it uniquely identifies
-                // the target. Otherwise a shared old ID and first/nick names are
-                // insufficient when more than one inbound pawn fits.
-                List<PawnIdRemap> exactCandidates = matchingCandidates.Where(candidate =>
-                    StargatePawnIdentity.NamesEqual(candidate.PawnName, relationship.pawnName)).ToList();
-
-                match = exactCandidates.Count == 1
-                    ? exactCandidates[0]
-                    : exactCandidates.Count > 1 || matchingCandidates.Count != 1
-                        ? null
-                        : matchingCandidates[0];
-            }
-
-            if (match == null || relationship.pawnID == match.NewId)
-            {
-                continue;
-            }
-
-            relationship.pawnID = match.NewId;
-            updatedCount++;
-        }
-
-        return updatedCount;
     }
 
     private sealed class ReferenceEqualityComparer : IEqualityComparer<Pawn>

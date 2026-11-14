@@ -558,11 +558,6 @@ namespace BetterRimworlds.Stargate
             return this.stargateBuffer.receiveIncomingStream();
         }
 
-        private void cleanseHistoricalRecord(Pawn transmittedPawn)
-        {
-            StargateBuffer.ClearExistingWorldPawn(transmittedPawn);
-        }
-
         public virtual bool StargateRecall()
         {
             bool hasTransmittedPawns = false;
@@ -579,11 +574,16 @@ namespace BetterRimworlds.Stargate
 
             int originalTimelineTicks = recallData.Item1;
             List<Thing> inboundBuffer = recallData.Item2;
-            bool offworldEvent = this.stargateBuffer.isOffworldTeleportEvent();
+
+            // Use the stream receiveMatterStream() actually produced instead of re-deriving
+            // it from Stargate.xml. Contents already sitting in the buffer are recalled
+            // locally; treating them as an offworld stream would run the offworld surgery
+            // and archive an unrelated pending offworld file.
+            bool offworldEvent = !this.LocalTeleportEvent;
 
             // Delegate the per-Thing rematerialization pipeline to StargateRecallOperation.
             // Building_Stargate retains orchestration: sounds, IsRecalling flag, backup file move,
-            // relationship rebuild trigger, map mesh dirty.
+            // map mesh dirty.
             var recallOperation = new StargateRecallOperator(this.Position, this.currentMap, this.stargateBuffer);
             recallOperation.Execute(inboundBuffer, originalTimelineTicks, offworldEvent, out hasTransmittedPawns);
 
@@ -593,12 +593,6 @@ namespace BetterRimworlds.Stargate
             #else
             Find.CurrentMap.mapDrawer.MapMeshDirty(Position, MapMeshFlag.Things, true, false);
             #endif
-
-            if (offworldEvent && hasTransmittedPawns)
-            {
-                // Re-add relationships.
-                this.stargateBuffer.RebuildRelationships();
-            }
 
             if (offworldEvent)
             {

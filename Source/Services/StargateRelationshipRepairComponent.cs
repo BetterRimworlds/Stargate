@@ -1,19 +1,19 @@
-// ==== Source/Services/StargateRelationshipRepairComponent.cs ====
 using RimWorld;
 using Verse;
 
 namespace BetterRimworlds.Stargate.Services
 {
-    /// Repairs relationship trackers that were damaged by older Stargate builds.
-    /// The repair runs once per save after loading, using the GateTravelerImplant
-    /// snapshots as the source of truth.
+    /// Repairs relationship trackers damaged by older builds and by the
+    /// pre-travellerId collision path.
+    ///
+    /// The exact-duplicate pass is safe and idempotent, so it runs on every
+    /// load. The legacy split migration only merges a destroyed world-pawn
+    /// record into a live pawn when there is exactly one complete
+    /// birth/backstory/race/kind/gender match on each side and both carry a
+    /// Gate Traveler implant. Ambiguous records are retained and logged.
     public class StargateRelationshipRepairComponent : GameComponent
     {
-        // Version 2 adds ghost world-pawn cleanup before relationship rebuild.
-        // Version 3 rebuilt snapshots with rename-proof identity.
-        // Version 4 narrows that identity to birth tick plus backstory, so
-        // unrelated same-named colonists are no longer treated as duplicates.
-        private const int CurrentRepairVersion = 4;
+        private const int CurrentRepairVersion = 5;
 
         private int repairVersion = 0;
 
@@ -32,21 +32,16 @@ namespace BetterRimworlds.Stargate.Services
         {
             base.LoadedGame();
 
-            // Ghost detection is cheap and should run on every load, not only
-            // once when a repair version is introduced.
-            StargatePawnService.RemoveGhostWorldPawns();
+            StargateRelationshipService.RepairAllDirectRelations();
 
-            // Run independently of the relationship repair version. A partner
-            // can arrive after an older save has already completed its repair.
-            StargatePsychicBondService.RestorePsychicBonds();
-
-            if (repairVersion >= CurrentRepairVersion)
+            int migrated = StargateRelationshipService.MigrateLegacySplitRecords();
+            if (migrated > 0)
             {
-                return;
+                Log.Warning(
+                    $"[Stargate] Repaired {migrated} legacy relationship record(s) "
+                    + "that had been split across two ThingIDs.");
             }
 
-            Log.Message("[Stargate] Repairing relationships damaged by an older build.");
-            StargatePawnService.RebuildRelationships();
             repairVersion = CurrentRepairVersion;
         }
     }

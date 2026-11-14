@@ -2,6 +2,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using HarmonyLib;
 using RimWorld;
 using Verse;
 using Verse.AI;
@@ -13,9 +15,16 @@ namespace BetterRimworlds.Stargate
     /// This class is intentionally a stateless worker: it accepts an inbound buffer plus enough context
     /// (gate position, map, the owning buffer for re-adding failed placements) and performs the surgery
     /// on each Thing/Pawn. The owning Building_Stargate retains orchestration (sounds, IsRecalling flag,
-    /// backup file move, relationship rebuild trigger, map mesh dirty).
+    /// map mesh dirty).
     public class StargateRecallOperator
     {
+        private static readonly FieldInfo GrowthField =
+            AccessTools.Field(typeof(Pawn_AgeTracker), "growth");
+        private static readonly FieldInfo NextGrowthCheckTickField =
+            AccessTools.Field(typeof(Pawn_AgeTracker), "nextGrowthCheckTick");
+
+        private const int VanillaGrowthIntervalTicks = 240;
+
         private readonly IntVec3 gatePosition;
         private readonly Map currentMap;
         private readonly StargateBuffer stargateBuffer;
@@ -43,11 +52,12 @@ namespace BetterRimworlds.Stargate
                     bool wasPlaced = false;
                     if (!offworldEvent)
                     {
-                        wasPlaced = HandleLocalTeleport(currentThing);
-                        // Readd the unplaced Thing into the stargateBuffer.
-                        if (!wasPlaced)
+                        if (!HandleLocalTeleport(currentThing))
                         {
-                            // this.stargateBuffer.TryAdd(currentThing);
+                            // Teleport() already removed this Thing from the buffer, so a
+                            // failed placement has to put it back. Leaving it out here is
+                            // what silently destroyed unplaced buffer contents.
+                            ReturnToBuffer(currentThing);
                         }
 
                         continue;
@@ -89,7 +99,7 @@ namespace BetterRimworlds.Stargate
                     if (!wasPlaced)
                     {
                         Log.Warning("Could not place " + currentThing.Label + " after all attempts");
-                        this.stargateBuffer.TryAdd(currentThing);
+                        ReturnToBuffer(currentThing);
                     }
                     else
                     {
@@ -104,7 +114,7 @@ namespace BetterRimworlds.Stargate
                 {
                     Log.Error("Could not spawn " + currentThing + " because: " + e);
                     inboundBuffer.Remove(currentThing);
-                    this.stargateBuffer.TryAdd(currentThing);
+                    ReturnToBuffer(currentThing);
 
                     continue;
                 }
@@ -113,6 +123,39 @@ namespace BetterRimworlds.Stargate
             }
 
             inboundBuffer.Clear();
+        }
+
+        /// <summary>
+        /// Returns a Thing that could not be placed back to the owning buffer so a failed
+        /// Recall keeps it instead of silently dropping it. The buffer is scribed with the
+        /// map, so the Thing survives save/load and can be recalled again later.
+        /// </summary>
+        private void ReturnToBuffer(Thing thing)
+        {
+            if (thing == null)
+            {
+                return;
+            }
+
+            // TryAdd refuses anything still owned by a container or spawned on the map.
+            // A failed placement can leave either state behind, so detach first.
+            if (thing.holdingOwner != null)
+            {
+                thing.holdingOwner.Remove(thing);
+            }
+
+            if (thing.Spawned)
+            {
+                thing.DeSpawn();
+            }
+
+            if (!this.stargateBuffer.TryAdd(thing))
+            {
+                Log.Error(
+                    "[Stargate] Could not return unplaced " + thing.Label
+                    + " to the buffer; the item may be lost."
+                );
+            }
         }
 
         private bool HandleLocalTeleport(Thing thing)
@@ -148,7 +191,6 @@ namespace BetterRimworlds.Stargate
             FixPawnCrownType(pawn);
             // Log.Warning("6");
 
-            pawn.relations = new Pawn_RelationsTracker(pawn);
             // Carry over injuries, sicknesses, addictions, and artificial body parts.
             RebuildPawnHealth(pawn);
 
@@ -170,7 +212,6 @@ namespace BetterRimworlds.Stargate
             // pawn.stances = new Pawn_StanceTracker(pawn);
             if (offworldEvent)
             {
-                // pawn.relations = new Pawn_RelationsTracker(pawn);
                 // pawn.needs = new Pawn_NeedsTracker(pawn);
             }
 
@@ -226,6 +267,11 @@ namespace BetterRimworlds.Stargate
             // There are 60,000 ticks per day.
             ApplyTimelineCorrection(pawn, originalTimelineTicks);
 
+            // Vanilla growth checks are scheduled against TicksGame, which is local
+            // to the origin save. Offworld rematerialization must rebase that
+            // schedule onto this save or juvenile body growth never resumes.
+            RebaseGrowthCheckToDestinationTimeline(pawn);
+
             // The Gate Traveler implant tracks true lived time / true suspended time.
             // Entry into the Stargate buffer records lived time up to the event horizon.
             // Exit must NOT add the time spent serialized in the buffer, because the buffer is timeless.
@@ -243,9 +289,6 @@ namespace BetterRimworlds.Stargate
             // HostFaction. Re-apply after components settle so RegisterPawn does not NRE.
             StargatePrisonerService.EnsurePrisonerHost(pawn);
 
-            // Find.CurrentMap.mapPawns.AllPawnsUnspawned.Remove(pawn);
-            // Find.WorldPawns.AllPawnsDead.Remove(pawn);
-            RemoveFromDeadPawnsList(pawn);
         }
 
         private void SetPawnFaction(Pawn pawn)
@@ -311,7 +354,6 @@ namespace BetterRimworlds.Stargate
             // pawn.drugs = new Pawn_DrugPolicyTracker(pawn);
             // pawn.interactions = new Pawn_InteractionsTracker(pawn);
             // pawn.stances = new Pawn_StanceTracker(pawn);
-            // pawn.relations = new Pawn_RelationsTracker(pawn);
             pawn.rotationTracker = new Pawn_RotationTracker(pawn);
             pawn.thinker = new Pawn_Thinker(pawn);
             pawn.mindState = new Pawn_MindState(pawn);
@@ -320,7 +362,6 @@ namespace BetterRimworlds.Stargate
             pawn.outfits = new Pawn_OutfitTracker(pawn);
             pawn.pather = new Pawn_PathFollower(pawn);
             // pawn.records = new Pawn_RecordsTracker(pawn);
-            // pawn.relations = new Pawn_RelationsTracker(pawn);
             pawn.caller = new Pawn_CallTracker(pawn);
             // pawn.needs = new Pawn_NeedsTracker(pawn);
             // pawn.drugs = new Pawn_DrugPolicyTracker(pawn);
@@ -433,6 +474,45 @@ namespace BetterRimworlds.Stargate
             pawn.ageTracker.BirthAbsTicks = newAbsBirthdate;
         }
 
+        internal static bool ShouldRebaseGrowthCheck(float growth, long nextGrowthCheckTick, long ticksGame)
+        {
+            return growth < 1f && nextGrowthCheckTick > ticksGame + VanillaGrowthIntervalTicks;
+        }
+
+        private void RebaseGrowthCheckToDestinationTimeline(Pawn pawn)
+        {
+            if (pawn?.ageTracker == null || GrowthField == null || NextGrowthCheckTickField == null)
+            {
+                return;
+            }
+
+            TickManager tickManager = Find.TickManager;
+            if (tickManager == null)
+            {
+                return;
+            }
+
+            object growthValue = GrowthField.GetValue(pawn.ageTracker);
+            object nextCheckValue = NextGrowthCheckTickField.GetValue(pawn.ageTracker);
+            if (!(growthValue is float growth) || !(nextCheckValue is long nextGrowthCheckTick))
+            {
+                return;
+            }
+
+            long ticksGame = tickManager.TicksGame;
+            if (!ShouldRebaseGrowthCheck(growth, nextGrowthCheckTick, ticksGame))
+            {
+                return;
+            }
+
+            NextGrowthCheckTickField.SetValue(pawn.ageTracker, ticksGame);
+            Log.Message(
+                $"Rebased Stargate growth check for {pawn.LabelShort}: " +
+                $"nextGrowthCheckTick {nextGrowthCheckTick} -> {ticksGame}, " +
+                $"growth={growth}"
+            );
+        }
+
         private void RecordGateTravelerExit(Pawn pawn)
         {
             GateTravelerImplant gateTravelerImplant = pawn.health.hediffSet.hediffs
@@ -442,20 +522,6 @@ namespace BetterRimworlds.Stargate
             gateTravelerImplant?.RecordStargateBufferExit();
         }
 
-        private void RemoveFromDeadPawnsList(Pawn pawn)
-        {
-            Pawn pawnToRemove = Find.WorldPawns.AllPawnsDead
-                .FirstOrDefault(p =>
-                    p != null
-                    && p.thingIDNumber == pawn.thingIDNumber
-                    && StargatePawnService.IsSamePawnRecord(pawn, p));
-            if (pawnToRemove != null)
-            {
-                // Log.Warning("17");
-
-                Find.WorldPawns.RemovePawn(pawnToRemove);
-            }
-        }
 
         private bool TryPlaceThingNearGate(Thing thing)
         {

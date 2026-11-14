@@ -49,6 +49,18 @@ namespace BetterRimworlds.Stargate.Saving
 
             if (uniqueIdTaken)
             {
+                // Rule: a pawn's ThingID is never changed by a generic load.
+                // Live duplicate pawns are handled by PawnThingIdClashPolicy
+                // when they arrive through a gate.
+                if (thing is Pawn)
+                {
+                    Log.Warning(
+                        $"[Stargate] Duplicate pawn load ID {uniqueId} left unchanged; "
+                        + "pawn ThingIDs are never rewritten during load."
+                    );
+                    return true;
+                }
+
                 RemapThingToFreshId(thing);
                 return true;
             }
@@ -81,7 +93,7 @@ namespace BetterRimworlds.Stargate.Saving
 
         private static void RemapThingToFreshId(Thing thing)
         {
-            if (Find.UniqueIDsManager == null)
+            if (Find.UniqueIDsManager == null || thing is Pawn)
             {
                 return;
             }
