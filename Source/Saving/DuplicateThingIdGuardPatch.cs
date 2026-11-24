@@ -1,4 +1,6 @@
 // ==== Source/Saving/DuplicateThingIdGuardPatch.cs ====
+using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
@@ -29,6 +31,20 @@ namespace BetterRimworlds.Stargate.Saving
         // registered by full load ID only.
         private static readonly FieldInfo AllThingsByThingIdField =
             AccessTools.Field(typeof(LoadedObjectDirectory), "allThingsByThingID");
+
+        // RimWorld 1.4+ keys LoadIDsWantedBank dictionaries by (IExposable parent, string path).
+        // Because Thing.GetHashCode() returns thingIDNumber, mutating thingIDNumber during
+        // LoadedObjectDirectory.RegisterLoaded (after LoadingVars, before ResolvingCrossRefs)
+        // orphans every pending cross-reference on that Thing unless we remove and re-insert
+        // its dictionary entries around the ID change.
+        private static readonly FieldInfo IdsReadField =
+            AccessTools.Field(typeof(LoadIDsWantedBank), "idsRead");
+
+        private static readonly FieldInfo IdListsReadField =
+            AccessTools.Field(typeof(LoadIDsWantedBank), "idListsRead");
+
+        private static readonly FieldInfo SaveablesToPostLoadField =
+            AccessTools.Field(typeof(PostLoadIniter), "saveablesToPostLoad");
 
         public static bool Prefix(
             LoadedObjectDirectory __instance,
@@ -107,12 +123,103 @@ namespace BetterRimworlds.Stargate.Saving
             }
             while (newId == previousId);
 
-            thing.thingIDNumber = newId;
+            RehashThingInScribeLoader(thing, () => thing.thingIDNumber = newId);
 
             Log.Warning(
                 $"[Stargate] Remapped duplicate thing ID {previousId} -> {newId} "
                 + $"({thing.ToStringSafe()}) while registering loaded objects."
             );
+        }
+
+        internal static void RehashThingInScribeLoader(Thing thing, Action mutateThingId)
+        {
+            LoadIDsWantedBank loadIds = Scribe.loader?.crossRefs?.loadIDs;
+            IDictionary idsRead = loadIds != null ? IdsReadField?.GetValue(loadIds) as IDictionary : null;
+            IDictionary idListsRead = loadIds != null ? IdListsReadField?.GetValue(loadIds) as IDictionary : null;
+            HashSet<IExposable> postLoadSet =
+                Scribe.loader?.initer != null
+                    ? SaveablesToPostLoadField?.GetValue(Scribe.loader.initer) as HashSet<IExposable>
+                    : null;
+
+            List<DictionaryEntry> removedSingles = RemoveEntriesForParent(idsRead, thing);
+            List<DictionaryEntry> removedLists = RemoveEntriesForParent(idListsRead, thing);
+            bool removedFromPostLoad = postLoadSet != null && postLoadSet.Remove(thing);
+
+            try
+            {
+                mutateThingId();
+            }
+            finally
+            {
+                ReinsertEntries(idsRead, removedSingles);
+                ReinsertEntries(idListsRead, removedLists);
+                if (removedFromPostLoad)
+                {
+                    postLoadSet.Add(thing);
+                }
+            }
+        }
+
+        internal static List<DictionaryEntry> RemoveEntriesForParent(IDictionary dict, object parent)
+        {
+            if (dict == null || dict.Count == 0 || parent == null)
+            {
+                return null;
+            }
+
+            List<DictionaryEntry> matching = null;
+            FieldInfo item1Field = null;
+
+            foreach (DictionaryEntry entry in dict)
+            {
+                object key = entry.Key;
+                if (key == null)
+                {
+                    continue;
+                }
+
+                if (item1Field == null)
+                {
+                    item1Field = key.GetType().GetField("Item1");
+                    if (item1Field == null)
+                    {
+                        return null;
+                    }
+                }
+
+                if (ReferenceEquals(item1Field.GetValue(key), parent))
+                {
+                    if (matching == null)
+                    {
+                        matching = new List<DictionaryEntry>();
+                    }
+
+                    matching.Add(entry);
+                }
+            }
+
+            if (matching != null)
+            {
+                for (int i = 0; i < matching.Count; i++)
+                {
+                    dict.Remove(matching[i].Key);
+                }
+            }
+
+            return matching;
+        }
+
+        internal static void ReinsertEntries(IDictionary dict, List<DictionaryEntry> entries)
+        {
+            if (dict == null || entries == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < entries.Count; i++)
+            {
+                dict[entries[i].Key] = entries[i].Value;
+            }
         }
     }
 }
