@@ -9,6 +9,9 @@ namespace BetterRimworlds.Stargate
 {
     public class StargateBuffer : ThingOwner<Thing>, IList<Thing>
     {
+        public const int BaseMaxStacks = 5000;
+        public const float FreeMassAllowanceKg = 1_000f;
+
         protected String StargateBufferFilePath;
         protected int numberOfPawns = 0;
 
@@ -25,14 +28,14 @@ namespace BetterRimworlds.Stargate
         public StargateBuffer(IThingHolder owner, bool oneStackOnly, LookMode contentsLookMode = LookMode.Deep) :
             base(owner, oneStackOnly, contentsLookMode)
         {
-            this.maxStacks = 5000;
+            this.maxStacks = BaseMaxStacks;
             this.contentsLookMode = LookMode.Deep;
             this.EnableEventHorizonStasis();
         }
 
         public StargateBuffer(IThingHolder owner): base(owner)
         {
-            this.maxStacks = 5000;
+            this.maxStacks = BaseMaxStacks;
             this.contentsLookMode = LookMode.Deep;
             this.EnableEventHorizonStasis();
         }
@@ -43,9 +46,9 @@ namespace BetterRimworlds.Stargate
             // dontTickContents as false (the 1.6 default).
             this.EnableEventHorizonStasis();
 
-            this.calculateStoredMass();
-            Log.Warning("Total stored mass: " + this.storedMass + " kg");
             this.Position = ((Building_Stargate)this.owner).Position;
+            this.RecalculateStoredMass();
+            Log.Warning("Total stored mass: " + this.storedMass + " kg");
         }
 
         /// Event-horizon matter stream: no subjective time passes for anything
@@ -62,15 +65,33 @@ namespace BetterRimworlds.Stargate
             return thing.GetStatValue(StatDefOf.Mass) * thing.stackCount;
         }
 
-        private void calculateStoredMass()
+        public static float CalculateRequiredPowerWatts(float massKg)
         {
+            return massKg > FreeMassAllowanceKg ? massKg - FreeMassAllowanceKg : 0f;
+        }
+
+        public void RecalculateStoredMass()
+        {
+            float totalMass = 0.0f;
+            int pawnCount = 0;
+
             foreach (var thing in this.InnerListForReading)
             {
-                float mass = this.findThingMass(thing);
+                if (thing == null)
+                {
+                    continue;
+                }
 
-                // Log.Message("Thing (" + thing.def.defName + ") = " + mass + " kg");
-                this.storedMass += mass;
+                totalMass += this.findThingMass(thing);
+                if (thing is Pawn)
+                {
+                    ++pawnCount;
+                }
             }
+
+            this.storedMass = totalMass;
+            this.maxStacks = BaseMaxStacks + pawnCount;
+            this.SetRequiredStargatePower();
         }
 
         public void SetStargateFilePath(String stargateBufferFilePath)
@@ -80,15 +101,13 @@ namespace BetterRimworlds.Stargate
 
         public bool SetRequiredStargatePower()
         {
-            var stargate = (Building_Stargate)this.owner;
-
-            float requiredWatts = this.storedMass - 1_000f;
-            if (requiredWatts > 0)
+            if (!(this.owner is Building_Stargate stargate))
             {
-                return stargate.UpdateRequiredPower(requiredWatts);
+                return true;
             }
 
-            return true;
+            float requiredWatts = CalculateRequiredPowerWatts(this.storedMass);
+            return stargate.UpdateRequiredPower(requiredWatts);
         }
 
         public void EjectLeastMassive()
@@ -96,7 +115,11 @@ namespace BetterRimworlds.Stargate
             this.InnerListForReading.Sort((x, y) =>
                 this.findThingMass(y).CompareTo(this.findThingMass(x)));
             var mostMassive = this.InnerListForReading.Pop();
-            this.storedMass -= this.findThingMass(mostMassive);
+            this.storedMass = Math.Max(0f, this.storedMass - this.findThingMass(mostMassive));
+            if (mostMassive is Pawn && this.maxStacks > BaseMaxStacks)
+            {
+                --this.maxStacks;
+            }
 
             Messages.Message("Due to lack of power, the Stargate lost " + mostMassive.Label + " x" + mostMassive.stackCount, MessageTypeDefOf.NegativeEvent);
             this.SetRequiredStargatePower();
@@ -108,7 +131,7 @@ namespace BetterRimworlds.Stargate
             // var list = new List<>()
             this.InnerListForReading.Sort((x, y) => this.findThingMass(x).CompareTo(this.findThingMass(y)));
             var mostMassive = this.InnerListForReading.Pop();
-            var stargate = (Building_Stargate)this.owner;
+            this.RecalculateStoredMass();
 
             GenPlace.TryPlaceThing(mostMassive, this.Position + new IntVec3(0, 0, -2), Find.CurrentMap, ThingPlaceMode.Near);
             //stargate.StargateRecall()
@@ -124,30 +147,35 @@ namespace BetterRimworlds.Stargate
 
         public override bool TryAdd(Thing item, bool canMergeWithExistingStacks = true)
         {
-            this.storedMass += this.findThingMass(item);
-            Log.Message("Item Mass: " + this.findThingMass(item) + " kg");
-            Log.Message("Total Storaged Mass: " + this.storedMass + " kg");
-            this.SetRequiredStargatePower();
+            float itemMass = this.findThingMass(item);
+            bool isPawn = item is Pawn;
 
             // Increase the maxStacks size for every Pawn, as they don't affect the dispersion area.
-            if (item is Pawn)
+            if (isPawn)
             {
                 ++this.maxStacks;
             }
-            else
+            else if (this.InnerListForReading.Count >= this.maxStacks)
             {
-                if (this.InnerListForReading.Count >= this.maxStacks)
-                {
-                    return false;
-                }
+                return false;
             }
 
             // Clear its existing Holder (the actual Stargate).
             item.holdingOwner = null;
             if (!base.TryAdd(item, canMergeWithExistingStacks))
             {
+                if (isPawn)
+                {
+                    --this.maxStacks;
+                }
+
                 return false;
             }
+
+            this.storedMass += itemMass;
+            Log.Message("Item Mass: " + itemMass + " kg");
+            Log.Message("Total Storaged Mass: " + this.storedMass + " kg");
+            this.SetRequiredStargatePower();
 
             if (item is Pawn pawnInBuffer)
             {
@@ -200,8 +228,9 @@ namespace BetterRimworlds.Stargate
             Find.CurrentMap.mapDrawer.MapMeshDirty(Position, MapMeshFlag.Things, true, false);
             #endif
 
-            this.maxStacks = 5000;
+            this.maxStacks = BaseMaxStacks;
             this.storedMass = 0;
+            this.SetRequiredStargatePower();
         }
 
         public int getMaxStacks()
@@ -216,8 +245,10 @@ namespace BetterRimworlds.Stargate
 
         public void Empty()
         {
+            this.maxStacks = BaseMaxStacks;
             this.storedMass = 0;
             this.Clear();
+            this.SetRequiredStargatePower();
         }
 
         private void PreparePawnsForStargateSerialization()

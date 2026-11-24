@@ -255,7 +255,7 @@ namespace BetterRimworlds.Stargate
                 this.PoweringUp = false;
                 currentCapacitorCharge = requiredCapacitorCharge;
                 this.chargeSpeed = 0;
-                this.updatePowerDrain();
+                this.stargateBuffer.SetRequiredStargatePower();
 
                 bool hasNoPower = this.power.PowerNet == null || !this.power.PowerNet.HasActivePowerSource;
                 bool hasInsufficientPower = this.power.PowerOn == false;
@@ -587,6 +587,8 @@ namespace BetterRimworlds.Stargate
             var recallOperation = new StargateRecallOperator(this.Position, this.currentMap, this.stargateBuffer);
             recallOperation.Execute(inboundBuffer, originalTimelineTicks, offworldEvent, out hasTransmittedPawns);
 
+            this.stargateBuffer.RecalculateStoredMass();
+
             // Tell the MapDrawer that here is something that's changed
             #if RIMWORLD15 || RIMWORLD16
             Find.CurrentMap.mapDrawer.MapMeshDirty(Position, MapMeshFlagDefOf.Things, true, false);
@@ -685,10 +687,18 @@ namespace BetterRimworlds.Stargate
 
         public bool UpdateRequiredPower(float extraPower)
         {
-            //this.requiredCapacitorCharge += extraPower;
-            Log.Warning("===== New Power Req: " + this.power.powerOutputInt + "=====");
-            this.power.powerOutputInt = -1 * extraPower;
+            if (this.power == null)
+            {
+                return true;
+            }
 
+            float clampedPower = Math.Max(0f, extraPower);
+            float newPowerOutput = clampedPower > 0f ? -1f * clampedPower : 0f;
+            if (Math.Abs(this.power.powerOutputInt - newPowerOutput) > 0.001f)
+            {
+                this.power.powerOutputInt = newPowerOutput;
+                Log.Warning("===== New Power Req: " + this.power.powerOutputInt + "=====");
+            }
 
             return true;
         }
