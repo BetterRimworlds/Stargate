@@ -27,10 +27,81 @@ namespace BetterRimworlds.Stargate.Saving
         }
     }
 
-    /// Last-resort guard for any null faction that survives the repair (for
-    /// example a mod recreating the title later). Dictionary.TryGetValue(null)
-    /// throws ArgumentNullException; returning zero favor is the vanilla
-    /// meaning of "no favor with that faction".
+    /// Last-resort guards for any null faction that survives the repair (for
+    /// example a mod recreating the title later). Vanilla dereferences
+    /// faction.def directly in these title-order helpers, so a single corrupt
+    /// title crashes room-requirement thoughts, inheritance, and title changes.
+    /// With no faction there is no title order, so the vanilla "no such title"
+    /// result (null) is the only meaningful answer.
+    [HarmonyPatch(typeof(RoyalTitleDefExt), nameof(RoyalTitleDefExt.GetPreviousTitle))]
+    public static class StargateRoyalTitlePreviousTitleGuardPatch
+    {
+        public static bool Prefix(Faction faction, ref RoyalTitleDef __result)
+        {
+            if (faction?.def != null)
+            {
+                return true;
+            }
+
+            __result = null;
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(RoyalTitleDefExt), nameof(RoyalTitleDefExt.GetNextTitle))]
+    public static class StargateRoyalTitleNextTitleGuardPatch
+    {
+        public static bool Prefix(Faction faction, ref RoyalTitleDef __result)
+        {
+            if (faction?.def != null)
+            {
+                return true;
+            }
+
+            __result = null;
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(RoyalTitleDefExt), nameof(RoyalTitleDefExt.GetPreviousTitle_IncludeNonRewardable))]
+    public static class StargateRoyalTitlePreviousTitleIncludingNonRewardableGuardPatch
+    {
+        public static bool Prefix(Faction faction, ref RoyalTitleDef __result)
+        {
+            if (faction?.def != null)
+            {
+                return true;
+            }
+
+            __result = null;
+            return false;
+        }
+    }
+
+    /// Room-requirement thoughts are recalculated long after load, so a title
+    /// broken at runtime (or by another mod after PostLoadInit) would otherwise
+    /// stay corrupt until the next save load. Repair lazily before vanilla
+    /// selects the title whose requirements it is about to compare.
+    [HarmonyPatch(typeof(Pawn_RoyaltyTracker), nameof(Pawn_RoyaltyTracker.HighestTitleWithBedroomRequirements))]
+    public static class StargateRoyalTitleBedroomRequirementRepairPatch
+    {
+        public static void Prefix(Pawn_RoyaltyTracker __instance)
+        {
+            StargateRoyalTitleService.RepairFactionReferences(__instance?.pawn);
+        }
+    }
+
+    [HarmonyPatch(typeof(Pawn_RoyaltyTracker), nameof(Pawn_RoyaltyTracker.HighestTitleWithThroneRoomRequirements))]
+    public static class StargateRoyalTitleThroneRoomRequirementRepairPatch
+    {
+        public static void Prefix(Pawn_RoyaltyTracker __instance)
+        {
+            StargateRoyalTitleService.RepairFactionReferences(__instance?.pawn);
+        }
+    }
+
+    /// Dictionary.TryGetValue(null) throws ArgumentNullException; returning
+    /// zero favor is the vanilla meaning of "no favor with that faction".
     [HarmonyPatch(typeof(Pawn_RoyaltyTracker), nameof(Pawn_RoyaltyTracker.GetFavor))]
     public static class StargateRoyalTitleNullFavorPatch
     {
