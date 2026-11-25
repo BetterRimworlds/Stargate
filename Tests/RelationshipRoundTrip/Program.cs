@@ -482,6 +482,7 @@ foreach (bool destroyed in new[] { false, true })
 }
 
 OffworldLifecycleTests.Run();
+BiocodeReturnTests.Run();
 Console.WriteLine("Relationship round-trip regression harness passed.");
 
 namespace BetterRimworlds.Stargate
@@ -661,6 +662,11 @@ namespace Verse
         public RimWorld.ThingDef def;
         public void DeSpawn() => Spawned = false;
 
+        public virtual string GetUniqueLoadID()
+        {
+            return "Thing_" + (def?.defName ?? GetType().Name) + thingIDNumber;
+        }
+
         public string ToStringSafe()
         {
             return GetType().Name + thingIDNumber;
@@ -780,6 +786,10 @@ namespace Verse
         public RaceProperties RaceProps = new RaceProperties { Humanlike = true };
         public Pawn_PlayerSettings playerSettings = new Pawn_PlayerSettings();
         public NeedsTracker needs = new NeedsTracker();
+        public Pawn_ApparelTracker apparel;
+        public Pawn_EquipmentTracker equipment;
+        public Pawn_InventoryTracker inventory;
+        public Pawn_CarryTracker carryTracker;
 
         public Pawn()
         {

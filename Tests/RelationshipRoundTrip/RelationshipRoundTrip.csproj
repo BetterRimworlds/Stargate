@@ -14,5 +14,6 @@
     <Compile Include="../../Source/OffworldTravelerPatches.cs" Link="OffworldTravelerPatches.cs" />
     <Compile Include="../../Source/Services/StargateRelationshipService.cs" Link="StargateRelationshipService.cs" />
     <Compile Include="../../Source/Saving/PawnThingIdClashPolicy.cs" Link="PawnThingIdClashPolicy.cs" />
+    <Compile Include="../../Source/Services/StargateBiocodeService.cs" Link="StargateBiocodeService.cs" />
   </ItemGroup>
 </Project>

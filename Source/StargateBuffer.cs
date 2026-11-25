@@ -318,7 +318,11 @@ namespace BetterRimworlds.Stargate
             }
 
             StargateOffworldTravelers.ValidateInboundFile(this.StargateBufferFilePath);
-            var loadResponse = SaveThings.load(ref inboundBuffer, this.StargateBufferFilePath);
+            var loadResponse = SaveThings.load(
+                ref inboundBuffer,
+                this.StargateBufferFilePath,
+                out Dictionary<string, string> capturedBiocodes
+            );
             originalTimelineTicks = loadResponse.Item1;
 
             List<Pawn> inboundPawns = inboundBuffer.OfType<Pawn>().ToList();
@@ -333,6 +337,17 @@ namespace BetterRimworlds.Stargate
 
             // Restore both sides of every stored relationship by ThingID.
             Dictionary<int, Pawn> lookup = StargateRelationshipService.BuildLookup(inboundPawns);
+            StargateBiocodeService.RestoreInboundBiocodes(
+                inboundBuffer,
+                capturedBiocodes,
+                lookup,
+                StargateOffworldTravelers.Current?.PendingBiocodes
+            );
+            StargateBiocodeService.ResolvePendingBiocodes(
+                lookup,
+                StargateOffworldTravelers.Current?.PendingBiocodes,
+                inboundBuffer
+            );
             foreach (Pawn pawn in inboundPawns)
             {
                 GateTravelerImplant implant = pawn.health?.hediffSet?.hediffs

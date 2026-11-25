@@ -347,6 +347,11 @@ namespace BetterRimworlds.Stargate.Services
                 return;
             }
 
+            // Biocoded gear left on the map still points at this old instance.
+            // Do this before relation edits so a later relation failure cannot
+            // leave Force Wear and apparel optimization bound to the ghost.
+            StargateBiocodeService.RetargetBiocodedItems(oldPawn, newPawn, extra);
+
             List<Pawn> all = AllPawns();
             foreach (Pawn pawn in extra ?? Enumerable.Empty<Pawn>())
                 if (pawn != null && !all.Any(p => ReferenceEquals(p, pawn))) all.Add(pawn);

@@ -13,6 +13,7 @@ namespace BetterRimworlds.Stargate.Services
     public sealed class StargateOffworldTravelers : WorldComponent, IThingHolder
     {
         private ThingOwner<Pawn> travelers;
+        private Dictionary<string, string> pendingBiocodes = new Dictionary<string, string>(StringComparer.Ordinal);
 
         public StargateOffworldTravelers(World world) : base(world)
         {
@@ -21,6 +22,7 @@ namespace BetterRimworlds.Stargate.Services
 
         internal static StargateOffworldTravelers Current => Find.World?.GetComponent<StargateOffworldTravelers>();
         internal static IEnumerable<Pawn> All => Current?.travelers ?? Enumerable.Empty<Pawn>();
+        internal Dictionary<string, string> PendingBiocodes => pendingBiocodes;
         internal static bool Contains(Pawn pawn) => pawn != null && Current?.travelers.Contains(pawn) == true;
 
         internal static bool ShouldRetain(Pawn pawn, IEnumerable<Pawn> knownPawns)
@@ -173,6 +175,7 @@ namespace BetterRimworlds.Stargate.Services
                             if (ReferenceEquals(memory.otherPawn, retained)) memory.otherPawn = arrival;
                 }
                 StargateRelationshipService.ReplaceCounterpart(retained, arrival, arrivals);
+                StargateBiocodeService.RetargetBiocodedItems(retained, arrival, arrivals);
                 travelers.Remove(retained);
             }
         }
@@ -243,6 +246,8 @@ namespace BetterRimworlds.Stargate.Services
             Scribe_Deep.Look(ref travelers, "stargateOffworldTravelers", this);
             // Saves made before this component have no deep-holder node.
             if (travelers == null) travelers = new ThingOwner<Pawn>(this, false, LookMode.Deep);
+            Scribe_Collections.Look(ref pendingBiocodes, "pendingBiocodes", LookMode.Value, LookMode.Value);
+            if (pendingBiocodes == null) pendingBiocodes = new Dictionary<string, string>(StringComparer.Ordinal);
         }
 
         public IThingHolder ParentHolder => null;

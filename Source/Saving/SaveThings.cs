@@ -84,8 +84,20 @@ namespace BetterRimworlds.Stargate.Saving
          */
         public static Tuple<int> load(ref List<Thing> thingsToLoad, string fileLocation)
         {
+            return load(ref thingsToLoad, fileLocation, out _);
+        }
+
+        /**
+         * @return int The absolute ticks from when the team was first dematerialized.
+         */
+        public static Tuple<int> load(
+            ref List<Thing> thingsToLoad,
+            string fileLocation,
+            out Dictionary<string, string> capturedBiocodes)
+        {
             int originalTimelineTicks = 0;
             var deadPawns = new List<Pawn>();
+            capturedBiocodes = new Dictionary<string, string>(StringComparer.Ordinal);
             // Mid-colony deep load runs while ProgramState is Playing. On RimWorld 1.4+
             // (Biotech life stages, still present in 1.6), PostLoadInit clears the age
             // cache and RecalculateLifeStageIndex then fires Notify_LifeStageStarted with
@@ -101,6 +113,9 @@ namespace BetterRimworlds.Stargate.Saving
 
                 Log.Message("ScribeINIT, loading from:" + fileLocation);
                 Scribe.loader.InitLoading(fileLocation);
+                // Capture biocoded item -> codedPawn loadIDs before FinalizeLoading()
+                // resolves (and nulls) references to owner pawns outside this batch.
+                capturedBiocodes = StargateBiocodeService.CaptureXmlBiocodes(Scribe.loader.curXmlParent);
                 // Do not even instantiate an archived copy when its exact ThingID
                 // already exists here (including dead/destroyed world records).
                 // Mutate only the loader's in-memory XML, never the buffer file.
