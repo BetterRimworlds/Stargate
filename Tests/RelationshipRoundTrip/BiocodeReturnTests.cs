@@ -1,3 +1,4 @@
+using System.Xml;
 using BetterRimworlds.Stargate;
 using BetterRimworlds.Stargate.Saving;
 using BetterRimworlds.Stargate.Services;
@@ -38,6 +39,14 @@ internal static class BiocodeReturnTests
     }
 
     public static void Run()
+    {
+        ReconcileRegisteredCopies();
+        RebindUnregisteredOwners();
+        SkipAmbiguousArrivals();
+        ResolveGearAndOwnerInSeparateBatches();
+    }
+
+    private static void ReconcileRegisteredCopies()
     {
         Find.World = new World();
         Find.WorldPawns.Clear();
@@ -126,6 +135,98 @@ internal static class BiocodeReturnTests
         Check(fromWorldPawn.thingIDNumber == 4548561,
             "arrival keeps its ThingID after the stale departure copy is removed");
     }
+
+    private static void RebindUnregisteredOwners()
+    {
+        Find.World = new World();
+        Find.WorldPawns.Clear();
+        Find.Maps.Clear();
+        var map = new Map();
+        Find.Maps.Add(map);
+
+        // These old owners exist only through item fields, not in a pawn registry.
+        var staleA = Traveler(4548561, "returning-a");
+        var staleB = Traveler(4548562, "returning-b");
+        var arrivalA = Traveler(4548571, "returning-a");
+        var arrivalB = Traveler(4548572, "returning-b");
+        var unrelated = Traveler(arrivalA.thingIDNumber, "other-owner");
+        var withoutGuid = Traveler(arrivalB.thingIDNumber, null);
+        PawnsFinder.Set(unrelated);
+
+        var holder = new HolderComp();
+        var ground = Mask(staleA, 920, staleB);
+        holder.inner.TryAdd(ground);
+        map.listerThings.AllThings.Add(new ThingWithComps { comps = new List<ThingComp> { holder } });
+        var inbound = Mask(staleB, 921, staleA);
+        var otherGear = Mask(unrelated, 922, withoutGuid);
+        map.listerThings.AllThings.Add(otherGear);
+        var formerBond = new CompBladelinkWeapon { oldBondedPawn = staleB };
+        var uncodedWeapon = new ThingWithComps { comps = new List<ThingComp> { formerBond } };
+
+        var arrivals = new[] { arrivalA, arrivalB };
+        var extraRoots = new Thing[] { inbound, uncodedWeapon };
+        StargateBiocodeService.RebindReturningOwners(arrivals, extraRoots);
+
+        Check(ground.comps.OfType<CompBiocodable>().All(comp => ReferenceEquals(comp.codedPawn, arrivalA))
+            && ReferenceEquals(ground.comps.OfType<CompBladelinkWeapon>().Single().oldBondedPawn, arrivalB),
+            "world gear rebinds each stale owner field by traveler GUID despite changed pawn IDs");
+        Check(inbound.comps.OfType<CompBiocodable>().All(comp => ReferenceEquals(comp.codedPawn, arrivalB))
+            && ReferenceEquals(inbound.comps.OfType<CompBladelinkWeapon>().Single().oldBondedPawn, arrivalA),
+            "unspawned extra roots are rebound too");
+        Check(ReferenceEquals(formerBond.oldBondedPawn, arrivalB) && formerBond.codedPawn == null && !formerBond.biocoded,
+            "a former persona bond rebinds without restoring a cleared biocode");
+        Check(otherGear.comps.OfType<CompBiocodable>().All(comp => ReferenceEquals(comp.codedPawn, unrelated))
+            && ReferenceEquals(otherGear.comps.OfType<CompBladelinkWeapon>().Single().oldBondedPawn, withoutGuid),
+            "numeric ID alone never proves a coded or bonded pawn match");
+        Check(holder.Reads == 1, "rebind traverses the world holder only once for both arrivals");
+        Check(StargateBiocodeService.RebindReturningOwners(arrivals, extraRoots) == 0,
+            "already-canonical owner references do not count as changes");
+    }
+
+    private static void SkipAmbiguousArrivals()
+    {
+        var stale = Traveler(200, "ambiguous-owner");
+        var gear = Mask(stale, 930);
+        var arrivals = new[] { Traveler(201, "ambiguous-owner"), Traveler(202, "ambiguous-owner") };
+
+        Check(StargateBiocodeService.RebindReturningOwners(arrivals, new Thing[] { gear }) == 0
+            && ReferenceEquals(gear.comps.OfType<CompBiocodable>().Single().codedPawn, stale),
+            "duplicate arrival GUIDs cannot prove a unique replacement");
+    }
+
+    private static void ResolveGearAndOwnerInSeparateBatches()
+    {
+        Find.World = new World();
+        Find.WorldPawns.Clear();
+        PawnsFinder.Set();
+        Find.Maps.Clear();
+        var map = new Map();
+        Find.Maps.Add(map);
+
+        // XML has the load ID, but Scribe leaves codedPawn null without the owner in this batch.
+        var xml = new XmlDocument();
+        xml.LoadXml("<things><li><id>Apparel_GasMaskAR940</id><biocoded>True</biocoded>"
+            + "<codedPawn>Thing_Human4548581</codedPawn></li></things>");
+        var captured = StargateBiocodeService.CaptureXmlBiocodes(xml.DocumentElement);
+        var gear = Mask(null, 940);
+        var comp = gear.comps.OfType<CompBiocodable>().Single();
+        var pending = new Dictionary<string, string>();
+        var lookup = new Dictionary<int, Pawn>();
+
+        Check(StargateBiocodeService.RestoreInboundBiocodes(new[] { gear }, captured, lookup, pending) == 0
+            && comp.codedPawn == null
+            && pending.TryGetValue(gear.GetUniqueLoadID(), out string ownerRef)
+            && ownerRef == "Thing_Human4548581",
+            "gear-first import queues the captured owner load ID without clearing the biocode");
+        Check(comp.biocoded, "unresolved gear remains biocoded");
+        map.listerThings.AllThings.Add(gear);
+
+        var owner = Traveler(4548581, "later-owner");
+        lookup.Add(owner.thingIDNumber, owner);
+        Check(StargateBiocodeService.ResolvePendingBiocodes(lookup, pending) == 1
+            && ReferenceEquals(comp.codedPawn, owner) && pending.Count == 0,
+            "owner arriving in a later batch resolves the queued biocode once");
+    }
 }
 
 namespace Verse
@@ -167,8 +268,13 @@ namespace Verse
     public class HolderComp : ThingComp, IThingHolder
     {
         public readonly ThingOwner<Thing> inner = new ThingOwner<Thing>(null);
+        public int Reads { get; private set; }
         public IThingHolder ParentHolder => null;
-        public ThingOwner GetDirectlyHeldThings() => inner;
+        public ThingOwner GetDirectlyHeldThings()
+        {
+            Reads++;
+            return inner;
+        }
         public void GetChildHolders(List<IThingHolder> holders) { }
     }
 }

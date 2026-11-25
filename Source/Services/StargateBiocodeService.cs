@@ -246,6 +246,62 @@ namespace BetterRimworlds.Stargate.Services
             return retargeted;
         }
 
+        /// Repairs live references to departure copies that are no longer in a pawn
+        /// registry. A matching saved ThingID alone cannot identify a traveler.
+        public static int RebindReturningOwners(
+            IEnumerable<Pawn> arrivals,
+            IEnumerable<Thing> extraRoots = null)
+        {
+            if (arrivals == null || CompBiocodableType == null || CodedPawnField == null)
+            {
+                return 0;
+            }
+
+            var byIdentity = arrivals.Where(pawn => pawn != null && !pawn.Dead && !pawn.Destroyed)
+                .Select(pawn => (Pawn: pawn, Id: StargateTravelIdentity.GetTravelerId(pawn)))
+                .Where(entry => !string.IsNullOrEmpty(entry.Id))
+                .GroupBy(entry => entry.Id, StringComparer.Ordinal)
+                .Where(group => group.Count() == 1)
+                .ToDictionary(group => group.Key, group => group.Single().Pawn, StringComparer.Ordinal);
+            if (byIdentity.Count == 0)
+            {
+                return 0;
+            }
+
+            Pawn FindReplacement(Pawn coded)
+            {
+                if (coded == null || coded.Dead || coded.Spawned)
+                {
+                    return null;
+                }
+
+                string identity = StargateTravelIdentity.GetTravelerId(coded);
+                return !string.IsNullOrEmpty(identity) && byIdentity.TryGetValue(identity, out Pawn arrival)
+                    ? arrival
+                    : null;
+            }
+
+            int rebound = 0;
+            var visited = new HashSet<Thing>(ThingReferenceComparer.Instance);
+            foreach (Thing thing in EnumerateWorldThings(extraRoots, visited))
+            {
+                foreach (ThingComp comp in BiocodableComps(thing))
+                {
+                    if (ReplacePawnReferences(comp, FindReplacement))
+                    {
+                        rebound++;
+                    }
+                }
+            }
+
+            if (rebound > 0)
+            {
+                Log.Message($"[Stargate] Rebound stale live owner references on {rebound} biocodable component(s).");
+            }
+
+            return rebound;
+        }
+
         internal static Pawn ResolvePawn(string codedPawnLoadId, IReadOnlyDictionary<int, Pawn> pawnLookup)
         {
             if (string.IsNullOrEmpty(codedPawnLoadId) || pawnLookup == null)
@@ -350,25 +406,32 @@ namespace BetterRimworlds.Stargate.Services
 
         private static bool RetargetComp(ThingComp comp, Pawn retained, Pawn arrival)
         {
-            bool changed = false;
-            if (CodedPawnField != null
-                && CodedPawnField.GetValue(comp) is Pawn coded
-                && IsStaleOwner(coded, retained, arrival))
+            return ReplacePawnReferences(comp, pawn => IsStaleOwner(pawn, retained, arrival) ? arrival : null);
+        }
+
+        private static bool ReplacePawnReferences(ThingComp comp, Func<Pawn, Pawn> findReplacement)
+        {
+            // Both fields can independently point at an obsolete pawn.
+            return ReplacePawnReference(comp, CodedPawnField, findReplacement)
+                | ReplacePawnReference(comp, OldBondedPawnField, findReplacement);
+        }
+
+        private static bool ReplacePawnReference(ThingComp comp, FieldInfo field, Func<Pawn, Pawn> findReplacement)
+        {
+            if (field == null || !field.DeclaringType.IsInstanceOfType(comp)
+                || !(field.GetValue(comp) is Pawn previous))
             {
-                CodedPawnField.SetValue(comp, arrival);
-                changed = true;
+                return false;
             }
 
-            if (OldBondedPawnField != null
-                && OldBondedPawnField.DeclaringType.IsInstanceOfType(comp)
-                && OldBondedPawnField.GetValue(comp) is Pawn bonded
-                && IsStaleOwner(bonded, retained, arrival))
+            Pawn replacement = findReplacement(previous);
+            if (replacement == null || ReferenceEquals(previous, replacement))
             {
-                OldBondedPawnField.SetValue(comp, arrival);
-                changed = true;
+                return false;
             }
 
-            return changed;
+            field.SetValue(comp, replacement);
+            return true;
         }
 
         private static bool IsBiocoded(ThingComp comp)

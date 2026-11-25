@@ -10,6 +10,12 @@ if (args.Contains("--identity-reconciliation"))
     return;
 }
 
+if (args.Contains("--biocode-return"))
+{
+    BiocodeReturnTests.Run();
+    return;
+}
+
 IdentityReconciliationTests.Run();
 
 static void Check(bool ok, string message)

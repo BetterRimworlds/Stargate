@@ -334,6 +334,7 @@ namespace BetterRimworlds.Stargate
             // so the traveler keeps its own ThingID.
             Dictionary<int, int> idRemaps = PawnThingIdClashPolicy.ResolveInboundClashes(inboundPawns);
             PawnThingIdClashPolicy.ApplyRemapsToImplants(inboundPawns, idRemaps);
+            StargateBiocodeService.RebindReturningOwners(inboundPawns, inboundBuffer);
 
             // Restore both sides of every stored relationship by ThingID.
             Dictionary<int, Pawn> lookup = StargateRelationshipService.BuildLookup(inboundPawns);
