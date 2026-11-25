@@ -253,6 +253,43 @@ static (Pawn Gage, Pawn OldTiberius, Pawn NewTiberius, GateTravelerImplant NewIm
     Check(CountRows(gage, Definitions.Spouse, oldTiberius) == 0, "no spouse row remains on old ID");
 }
 
+// Dead archive: exact identity, existing destroyed-dead destination wins,
+// missing dead is registered once, living archive entries are never fabricated dead.
+{
+    Pawn traveler = MakePawn(800, "Child", "Child", "Family");
+    Pawn dead = MakePawn(801, "Antonina", "Same", "Family");
+    dead.Dead = true;
+    dead.Destroyed = true;
+    Pawn namesake = MakePawn(802, "Antonina", "Same", "Family");
+    namesake.Dead = true;
+    var implant = AddImplant(traveler, "archive-test");
+    implant.deadPawns.Add(new StargateDeadPawn { thingId = dead.ThingID, fullName = dead.Name.ToStringFull });
+    implant.relationships.Add(new StargateRelation(800, 801, "Parent") { startTicks = 765432 });
+    ResetWorld(traveler, namesake);
+    Find.WorldPawns.Add(dead);
+    Check(StargateDeadPawnArchive.Collect(new Thing[] { traveler }).Single() == dead,
+        "archive collects exact ID despite same names and destroyed-dead state");
+    Pawn archivedCopy = MakePawn(801, "Renamed", "Archive", "Family");
+    archivedCopy.Dead = true;
+    StargateDeadPawnArchive.Register(new[] { archivedCopy });
+    Check(!Find.WorldPawns.Contains(archivedCopy), "existing destination dead object wins");
+    StargateRelationshipService.RestoreAll(traveler, StargateRelationshipService.BuildLookup());
+    Check(CountRows(traveler, Definitions.Parent, dead) == 1,
+        "Antonina regression: destroyed-dead endpoint restores by ID");
+    Check(traveler.relations.DirectRelations.Single().startTicks == 765432, "snapshot startTicks restored");
+    Check(StargateRelationshipService.RestoreAll(traveler, StargateRelationshipService.BuildLookup()) == 0,
+        "dead restoration is idempotent");
+    ResetWorld(traveler);
+    StargateDeadPawnArchive.Register(new[] { archivedCopy, archivedCopy, namesake, MakePawn(803, "Living", "Living", "Missing") });
+    Check(Find.WorldPawns.AllPawnsAliveOrDead.Count == 2 && Find.WorldPawns.Contains(archivedCopy),
+        "absent dead registered once; living archive entry rejected");
+    Check(!archivedCopy.Spawned, "archived dead not spawned as traveler");
+    traveler.relations.DirectRelations.Clear();
+    implant.relationships[0].resolved = false;
+    StargateRelationshipService.RestoreAll(traveler, StargateRelationshipService.BuildLookup());
+    Check(CountRows(traveler, Definitions.Parent, archivedCopy) == 1,
+        "missing destination dead endpoint restores using registered archive");
+}
 // Missing living endpoints survive repeated departures; once resolved, a
 // relationship deliberately removed during play is not revived from memory.
 {
@@ -444,7 +481,13 @@ namespace BetterRimworlds.Stargate
     {
         public string travelerId;
         public List<StargateRelation> relationships = new List<StargateRelation>();
+        public List<StargateDeadPawn> deadPawns = new List<StargateDeadPawn>();
     }
+}
+
+namespace RimWorld.Planet
+{
+    public enum PawnDiscardDecideMode { KeepForever }
 }
 
 namespace RimWorld
@@ -752,6 +795,7 @@ namespace Verse
                 pawns.Add(pawn);
             }
         }
+        public void PassToWorld(Pawn pawn, RimWorld.Planet.PawnDiscardDecideMode mode) => Add(pawn);
 
         public bool Contains(Pawn pawn)
         {

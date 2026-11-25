@@ -18,6 +18,8 @@ Verse/RimWorld doubles. It covers:
 * exact duplicate direct rows normalised while distinct Parent targets survive;
 * legacy split migration (destroyed 733263 into live 3675077 with a changed
   nickname).
+* dead archive selection/registration, existing destroyed-dead destination reuse,
+  exact ThingIDs despite identical names, living archive rejection and no spawning;
 * repeated unresolved departures, missing living endpoints, and resolved relationships
   deliberately removed in play;
 * capture/clone/restore timestamps, directed reciprocal timestamps, legacy defaults,

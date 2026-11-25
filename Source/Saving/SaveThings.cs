@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Xml;
+using BetterRimworlds.Stargate.Services;
 using Verse;
 
 namespace BetterRimworlds.Stargate.Saving
@@ -34,6 +36,12 @@ namespace BetterRimworlds.Stargate.Saving
             Scribe_Values.Look<int>(ref currentTimelineTicks, "originalTimelineTicks");
             // Log.Error(relationshipsList.ToString());
             Scribe_Collections.Look<Thing>(ref sortedThingsToSave, "things", LookMode.Deep, (object)null);
+            var deadPawns = StargateDeadPawnArchive.Collect(thingsToSave);
+            if (Scribe.EnterNode("relationships"))
+            {
+                Scribe_Collections.Look(ref deadPawns, "deadPawns", LookMode.Deep);
+                Scribe.ExitNode();
+            }
 
             //Scribe.ExitNode();
 
@@ -77,6 +85,7 @@ namespace BetterRimworlds.Stargate.Saving
         public static Tuple<int> load(ref List<Thing> thingsToLoad, string fileLocation)
         {
             int originalTimelineTicks = 0;
+            var deadPawns = new List<Pawn>();
             // Mid-colony deep load runs while ProgramState is Playing. On RimWorld 1.4+
             // (Biotech life stages, still present in 1.6), PostLoadInit clears the age
             // cache and RecalculateLifeStageIndex then fires Notify_LifeStageStarted with
@@ -92,6 +101,15 @@ namespace BetterRimworlds.Stargate.Saving
 
                 Log.Message("ScribeINIT, loading from:" + fileLocation);
                 Scribe.loader.InitLoading(fileLocation);
+                // Do not even instantiate an archived copy when its exact ThingID
+                // already exists here (including dead/destroyed world records).
+                // Mutate only the loader's in-memory XML, never the buffer file.
+                var existingIds = StargateDeadPawnArchive.ExistingIdentities();
+                var archiveNode = Scribe.loader.curXmlParent.SelectSingleNode("relationships/deadPawns");
+                if (archiveNode != null)
+                    foreach (XmlNode node in archiveNode.ChildNodes.Cast<XmlNode>().ToList())
+                        if (node is XmlElement && !existingIds.Add(node.SelectSingleNode("id")?.InnerText))
+                            archiveNode.RemoveChild(node);
 
                 Log.Message("DeepProfiler.Start()");
                 DeepProfiler.Start("Load non-compressed things");
@@ -100,6 +118,11 @@ namespace BetterRimworlds.Stargate.Saving
 
                 Log.Message("Scribe_Collections.LookList");
                 Scribe_Collections.Look<Thing>(ref thingsToLoad, "things", LookMode.Deep);
+                if (Scribe.EnterNode("relationships"))
+                {
+                    Scribe_Collections.Look(ref deadPawns, "deadPawns", LookMode.Deep);
+                    Scribe.ExitNode();
+                }
 
                 DeepProfiler.End();
 
@@ -118,6 +141,8 @@ namespace BetterRimworlds.Stargate.Saving
             // Origin-world hediff loadIDs must not enter the destination world's
             // UniqueIDsManager sequence. Remap them before rematerialization/save.
             StargateLoadIdRemapper.RemapImportedThingLoadIds(thingsToLoad);
+            StargateLoadIdRemapper.RemapImportedThingLoadIds(deadPawns?.Cast<Thing>().ToList());
+            StargateDeadPawnArchive.Register(deadPawns);
 
             return new Tuple<int>(originalTimelineTicks);
         }

@@ -37,6 +37,7 @@ namespace BetterRimworlds.Stargate
         // ThingID-keyed relationship rows for both sides of every relationship
         // that touched this pawn at gate-entry time. Names are never used for matching.
         public List<StargateRelation> relationships = new List<StargateRelation>();
+        public List<StargateDeadPawn> deadPawns = new List<StargateDeadPawn>();
 
         // Stable identity for this physical traveller. It is assigned once,
         // before the pawn is serialized into Stargate.xml, and travels with the
@@ -81,6 +82,7 @@ namespace BetterRimworlds.Stargate
             );
 
             Scribe_Values.Look(ref this.travelerId, "travelerId");
+            Scribe_Collections.Look(ref this.deadPawns, "deadPawns", LookMode.Deep);
 
             Scribe_Values.Look(ref this.aliveYearsInitialized, "aliveYearsInitialized", false);
             Scribe_Values.Look(ref this.consciousAliveTicks, "consciousAliveTicks", 0L);
@@ -109,7 +111,19 @@ namespace BetterRimworlds.Stargate
             this.relationships = Services.StargateRelationshipService.CaptureDeparture(
                 this.pawn,
                 PawnsFinder.All_AliveOrDead, this.relationships);
-        }
+            var lookup = Services.StargateRelationshipService.BuildLookup(new[] { this.pawn });
+            var ids = new HashSet<int>(this.relationships.SelectMany(row =>
+                new[] { row.ownerId, row.otherId }));
+            this.deadPawns ??= new List<StargateDeadPawn>();
+            var seenDead = new HashSet<string>();
+            this.deadPawns.RemoveAll(record => record == null || !ids.Contains(record.NumericId)
+                || !seenDead.Add(record.thingId));
+            foreach (Pawn dead in lookup.Values.Where(p => p != this.pawn && p.Dead && ids.Contains(p.thingIDNumber)))
+            {
+                if (!this.deadPawns.Any(record => record.thingId == dead.ThingID))
+                    this.deadPawns.Add(new StargateDeadPawn
+                    { thingId = dead.ThingID, fullName = dead.Name?.ToStringFull });
+            }
         }
 
         /// Adds any locally resolvable live relation that is not yet in the

@@ -136,7 +136,7 @@ namespace BetterRimworlds.Stargate.Services
                 .Concat(Find.WorldPawns.AllPawnsAliveOrDead)
                 .Concat(extra ?? Enumerable.Empty<Pawn>()))
             {
-                if (pawn == null || pawn.Destroyed)
+                if (pawn == null || pawn.Discarded || (pawn.Destroyed && !pawn.Dead))
                 {
                     continue;
                 }
