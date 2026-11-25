@@ -72,6 +72,14 @@ namespace BetterRimworlds.Stargate.Services
             return result.Values.ToList();
         }
 
+        internal static List<StargateRelation> CaptureDeparture(Pawn pawn,
+            IEnumerable<Pawn> allPawns, IEnumerable<StargateRelation> previous)
+        {
+            var result = Capture(pawn, allPawns);
+            MergeInto(result, previous?.Where(row => row != null && !row.resolved));
+            return result;
+        }
+
         private static void Add(Dictionary<string, StargateRelation> result, int ownerId, DirectPawnRelation relation)
         {
             if (relation?.def == null || relation.otherPawn == null || relation.def.implied)
@@ -79,7 +87,8 @@ namespace BetterRimworlds.Stargate.Services
                 return;
             }
 
-            var row = new StargateRelation(ownerId, relation.otherPawn.thingIDNumber, relation.def.defName);
+            var row = new StargateRelation(ownerId, relation.otherPawn.thingIDNumber, relation.def.defName)
+            { startTicks = relation.startTicks };
             if (!result.ContainsKey(row.Key))
             {
                 result[row.Key] = row;
@@ -167,6 +176,36 @@ namespace BetterRimworlds.Stargate.Services
 
                 int ownerId = row.ownerId >= 0 ? row.ownerId : pawnId;
 
+                if (lookup.TryGetValue(ownerId, out Pawn endpointOwner)
+                    && lookup.TryGetValue(row.otherId, out Pawn endpointOther))
+                    foreach (Pawn stale in (endpointOwner.relations?.DirectRelations
+                        ?? new List<DirectPawnRelation>()).Where(current => current?.otherPawn != null
+                            && !ReferenceEquals(current.otherPawn, endpointOther)
+                            && current.otherPawn.Destroyed && !current.otherPawn.Dead
+                            && StargateTravelIdentity.SameDepartureCopy(endpointOther, current.otherPawn))
+                        .Select(current => current.otherPawn).Distinct(PawnReferenceComparer.Instance).ToList())
+                        ReplaceCounterpart(stale, endpointOther, lookup.Values);
+
+                // Resolved romance snapshots are historical, not evidence that
+                // a relationship is still active. Family rows can be repaired
+                // repeatedly; ended romances must not be resurrected that way.
+                if (row.resolved && IsRomance(row.relationship)
+                    && (!lookup.TryGetValue(ownerId, out Pawn currentOwner)
+                        || !lookup.TryGetValue(row.otherId, out Pawn currentOther)
+                        || currentOwner.relations?.DirectRelations.Any(current =>
+                            current?.def == def && ReferenceEquals(current.otherPawn, currentOther)) != true))
+                    continue;
+
+                if ((row.relationship == "ExSpouse" || row.relationship == "Lover"
+                        || row.relationship == "ExLover")
+                    && implant.relationships.Any(current => current != null
+                        && current.relationship == "Spouse" && !current.resolved
+                        && (((current.ownerId >= 0 ? current.ownerId : pawnId) == ownerId
+                                && current.otherId == row.otherId)
+                            || ((current.ownerId >= 0 ? current.ownerId : pawnId) == row.otherId
+                                && current.otherId == ownerId))))
+                    continue;
+
                 // The row is owned by the traveler: restore traveler -> other.
                 if (ownerId == pawnId)
                 {
@@ -175,7 +214,8 @@ namespace BetterRimworlds.Stargate.Services
                         continue;
                     }
 
-                    added += Ensure(pawn, other, def) ? 1 : 0;
+                    added += Ensure(pawn, other, def, row.startTicks) ? 1 : 0;
+                    row.resolved = true;
                     continue;
                 }
 
@@ -183,11 +223,19 @@ namespace BetterRimworlds.Stargate.Services
                 // restore that pawn's side (this is the "both sides" half).
                 if (row.otherId == pawnId && lookup.TryGetValue(ownerId, out Pawn owner) && owner != pawn)
                 {
-                    added += Ensure(owner, pawn, def) ? 1 : 0;
+                    added += Ensure(owner, pawn, def, row.startTicks) ? 1 : 0;
+                    row.resolved = true;
                 }
             }
 
             return added;
+        }
+
+        internal static bool IsRomance(string relationship)
+        {
+            return relationship == "Spouse" || relationship == "ExSpouse"
+                || relationship == "Lover" || relationship == "ExLover"
+                || relationship == "Fiance";
         }
 
         private static GateTravelerImplant GetImplant(Pawn pawn)
@@ -203,7 +251,7 @@ namespace BetterRimworlds.Stargate.Services
         /// Adds a relation only when that side is missing. If the reflexive
         /// reverse already exists, the missing half copies its start tick
         /// instead of creating a duplicate reciprocal row.
-        internal static bool Ensure(Pawn pawn, Pawn otherPawn, PawnRelationDef def)
+        internal static bool Ensure(Pawn pawn, Pawn otherPawn, PawnRelationDef def, int startTicks = -1)
         {
             if (pawn?.relations == null || otherPawn?.relations == null || def == null
                 || pawn == otherPawn || def.implied)
@@ -211,31 +259,48 @@ namespace BetterRimworlds.Stargate.Services
                 return false;
             }
 
-            if (pawn.relations.DirectRelations.Any(rel =>
-                    rel?.def == def && rel.otherPawn == otherPawn))
+            foreach (Pawn stale in pawn.relations.DirectRelations
+                .Where(rel => rel?.otherPawn != null && !ReferenceEquals(rel.otherPawn, otherPawn)
+                    && rel.otherPawn.Destroyed && !rel.otherPawn.Dead
+                    && StargateTravelIdentity.SameDepartureCopy(otherPawn, rel.otherPawn))
+                .Select(rel => rel.otherPawn).Distinct(PawnReferenceComparer.Instance).ToList())
+                ReplaceCounterpart(stale, otherPawn, new[] { pawn, otherPawn });
+
+            DirectPawnRelation existing = pawn.relations.DirectRelations.FirstOrDefault(rel =>
+                    rel?.def == def && rel.otherPawn == otherPawn);
+            if (existing != null)
             {
+                if (startTicks >= 0)
+                    existing.startTicks = startTicks;
                 return false;
             }
+
+            // Historical buffers can contain obsolete romance rows. Never turn
+            // a current marriage into an ex-marriage (or concurrent lover row).
+            if ((def.defName == "ExSpouse" || def.defName == "Lover" || def.defName == "ExLover")
+                && (pawn.relations.DirectRelations.Any(rel => rel?.def?.defName == "Spouse"
+                    && ReferenceEquals(rel.otherPawn, otherPawn))
+                    || otherPawn.relations.DirectRelations.Any(rel => rel?.def?.defName == "Spouse"
+                        && ReferenceEquals(rel.otherPawn, pawn))))
+                return false;
 
             DirectPawnRelation reverse = def.reflexive
                 ? otherPawn.relations.DirectRelations.FirstOrDefault(rel =>
                     rel?.def == def && rel.otherPawn == pawn)
                 : null;
 
-            if (reverse == null)
-            {
-                pawn.relations.AddDirectRelation(def, otherPawn);
-                return true;
-            }
-
+            // This is rehydration, not a new social event. In particular vanilla
+            // romance workers may convert existing Spouse rows into ExSpouse.
+            // Restore only the directed row captured, never run those workers.
             pawn.relations.DirectRelations.Add(new DirectPawnRelation
             {
                 def = def,
                 otherPawn = otherPawn,
-                startTicks = reverse.startTicks
+                startTicks = startTicks >= 0 ? startTicks : (reverse?.startTicks ?? 0)
             });
 
-            AddBackReference(pawn.relations, otherPawn);
+            if (def.reflexive)
+                AddBackReference(pawn.relations, otherPawn);
             AddBackReference(otherPawn.relations, pawn);
             NotifyTracker(pawn.relations);
             NotifyTracker(otherPawn.relations);
@@ -274,20 +339,83 @@ namespace BetterRimworlds.Stargate.Services
         /// collapsed and missing reflexive halves are recreated, because moving
         /// a row in place can otherwise leave two rows to the live pawn.
         /// </summary>
-        internal static void ReplaceCounterpart(Pawn oldPawn, Pawn newPawn)
+        internal static void ReplaceCounterpart(Pawn oldPawn, Pawn newPawn, IEnumerable<Pawn> extra = null)
         {
-            if (oldPawn == null || newPawn == null || oldPawn == newPawn)
+            if (oldPawn == null || newPawn == null || ReferenceEquals(oldPawn, newPawn))
             {
                 return;
             }
 
             List<Pawn> all = AllPawns();
+            foreach (Pawn pawn in extra ?? Enumerable.Empty<Pawn>())
+                if (pawn != null && !all.Any(p => ReferenceEquals(p, pawn))) all.Add(pawn);
+            if (!all.Any(pawn => ReferenceEquals(pawn, oldPawn))) all.Add(oldPawn);
             if (!all.Any(pawn => ReferenceEquals(pawn, newPawn)))
             {
                 all.Add(newPawn);
             }
 
+            // Follow reference-only endpoints as well: unspawned batch members
+            // and retained pawns need not occur in PawnsFinder yet.
+            var seen = new HashSet<Pawn>(all, PawnReferenceComparer.Instance);
+            for (int index = 0; index < all.Count; index++)
+            {
+                Pawn current = all[index];
+                foreach (Pawn endpoint in (current.relations?.DirectRelations
+                    .Select(row => row?.otherPawn) ?? Enumerable.Empty<Pawn>())
+                    .Concat(new[] { current.playerSettings?.Master })
+                    .Concat(current.needs?.mood?.thoughts?.memories?.Memories
+                        .Select(memory => memory.otherPawn) ?? Enumerable.Empty<Pawn>()))
+                    if (endpoint != null && seen.Add(endpoint)) all.Add(endpoint);
+            }
+
+            foreach (Pawn current in all)
+            {
+                if (ReferenceEquals(current.playerSettings?.Master, oldPawn))
+                    current.playerSettings.Master = newPawn;
+                var memories = current.needs?.mood?.thoughts?.memories?.Memories;
+                if (memories != null)
+                    foreach (Thought_Memory memory in memories)
+                        if (ReferenceEquals(memory.otherPawn, oldPawn)) memory.otherPawn = newPawn;
+            }
+
             var changedTrackers = new HashSet<Pawn>(PawnReferenceComparer.Instance);
+
+            // Capture the arriving copy's explicit pair state before copying any
+            // old rows. Pending snapshots count, resolved history does not.
+            var incomingRomance = newPawn.relations?.DirectRelations
+                .Where(row => row?.otherPawn != null && IsRomance(row.def?.defName))
+                .Select(row => new StargateRelation(newPawn.thingIDNumber,
+                    row.otherPawn.thingIDNumber, row.def.defName)).ToList()
+                ?? new List<StargateRelation>();
+            bool Superseded(Pawn other, string state)
+            {
+                if (!IsRomance(state)) return false;
+                var states = incomingRomance.Where(row => row.otherId == other.thingIDNumber)
+                    .Select(row => row.relationship).ToList();
+                if (states.Count == 0)
+                    states = (GetImplant(newPawn)?.relationships ?? new List<StargateRelation>())
+                        .Where(row => row != null && !row.resolved && IsRomance(row.relationship)
+                            && (((row.ownerId < 0 ? newPawn.thingIDNumber : row.ownerId) == newPawn.thingIDNumber
+                                    && row.otherId == other.thingIDNumber)
+                                || (row.ownerId == other.thingIDNumber && row.otherId == newPawn.thingIDNumber)))
+                        .Select(row => row.relationship).ToList();
+                return states.Count > 0 && !states.Contains(state);
+            }
+
+            // Parent and other directed rows have no reverse half from which to
+            // recover. Callers that supersede old state clear/filter it first.
+            foreach (DirectPawnRelation row in oldPawn.relations?.DirectRelations
+                ?? new List<DirectPawnRelation>())
+            {
+                if (row?.def == null || row.def.implied || row.otherPawn == null
+                    || ReferenceEquals(row.otherPawn, oldPawn) || ReferenceEquals(row.otherPawn, newPawn)
+                    || Superseded(row.otherPawn, row.def.defName) || newPawn.relations == null) continue;
+                if (!newPawn.relations.DirectRelations.Any(current => current?.def == row.def
+                    && ReferenceEquals(current.otherPawn, row.otherPawn)))
+                    newPawn.relations.DirectRelations.Add(new DirectPawnRelation {
+                        def = row.def, otherPawn = row.otherPawn, startTicks = row.startTicks });
+            }
 
             foreach (Pawn pawn in all)
             {
@@ -310,6 +438,26 @@ namespace BetterRimworlds.Stargate.Services
                     // The arriving pawn must never be given a self-relation to
                     // its own destroyed departure copy.
                     if (ReferenceEquals(pawn, newPawn))
+                    {
+                        rows.RemoveAt(i);
+                        changed = true;
+                        continue;
+                    }
+
+                    if (Superseded(pawn, relation.def?.defName))
+                    {
+                        rows.RemoveAt(i);
+                        changed = true;
+                        continue;
+                    }
+
+                    if ((relation.def?.defName == "ExSpouse" || relation.def?.defName == "Lover"
+                            || relation.def?.defName == "ExLover")
+                        && (rows.Any(other => other?.def?.defName == "Spouse"
+                                && (ReferenceEquals(other.otherPawn, newPawn)
+                                    || ReferenceEquals(other.otherPawn, oldPawn)))
+                            || newPawn.relations?.DirectRelations.Any(other =>
+                                other?.def?.defName == "Spouse" && ReferenceEquals(other.otherPawn, pawn)) == true))
                     {
                         rows.RemoveAt(i);
                         changed = true;
@@ -352,6 +500,8 @@ namespace BetterRimworlds.Stargate.Services
                 }
             }
 
+            // The retired copy must not repopulate incoming relation indexes.
+            oldPawn.relations?.DirectRelations.Clear();
             DeduplicateTrackers(all);
             RebuildBackReferences(all);
             NotifyAll(all);
@@ -374,15 +524,16 @@ namespace BetterRimworlds.Stargate.Services
         /// <summary>
         /// One-way migration for records split by older builds that used a
         /// different ThingID for the same traveller. A destroyed world-pawn
-        /// record is merged into the single live pawn whose complete
-        /// birth/backstory/race/kind/gender fingerprint matches and which also
-        /// carries a Gate Traveler implant. Ambiguous matches are left alone.
+        /// record is merged into the single live pawn with a matching persistent
+        /// identity, or an unambiguous complete birth/backstory/race/kind/gender
+        /// fingerprint. Repeated copies require persistent identity; drifted
+        /// fingerprints and ambiguous clones are reported and left alone.
         /// </summary>
         internal static int MigrateLegacySplitRecords()
         {
             List<Pawn> all = AllPawns();
             List<Pawn> destroyed = all
-                .Where(pawn => pawn.Destroyed
+                .Where(pawn => pawn.Destroyed && !pawn.Dead
                     && !pawn.Discarded
                     && pawn.relations != null
                     && StargateTravelIdentity.GetImplant(pawn) != null
@@ -407,11 +558,14 @@ namespace BetterRimworlds.Stargate.Services
             foreach (Pawn stale in destroyed)
             {
                 List<Pawn> matches = live
-                    .Where(candidate => StargateTravelIdentity.LegacyFingerprintMatches(candidate, stale))
+                    .Where(candidate => LegacyIdentityMatches(candidate, stale))
                     .ToList();
 
                 if (matches.Count == 0)
                 {
+                    Log.Warning($"[Stargate] Destroyed traveler record {stale.LabelShortCap} "
+                        + $"({stale.thingIDNumber}) has no proven live identity match; "
+                        + "leaving its historical references unresolved (names alone are not identity).");
                     continue;
                 }
 
@@ -446,17 +600,43 @@ namespace BetterRimworlds.Stargate.Services
 
                 Pawn livePawn = pair.Value[0];
 
-                if (!liveMatches.TryGetValue(livePawn, out List<Pawn> staleMatches)
-                    || staleMatches.Count != 1)
+                // Many accumulated departures are safe only with a shared
+                // persistent identity. An exact fingerprint alone cannot tell
+                // repeated travel copies from deliberately cloned pawns.
+                if (liveMatches[livePawn].Count > 1
+                    && (string.IsNullOrEmpty(StargateTravelIdentity.GetTravelerId(livePawn))
+                        || liveMatches[livePawn].Any(copy =>
+                            StargateTravelIdentity.GetTravelerId(copy)
+                                != StargateTravelIdentity.GetTravelerId(livePawn))))
                 {
-                    Log.Warning(
-                        $"[Stargate] Live pawn {livePawn.LabelShortCap} "
-                        + $"({livePawn.thingIDNumber}) has more than one destroyed fingerprint "
-                        + "match; leaving the legacy duplicate unresolved.");
+                    Log.Warning($"[Stargate] Live pawn {livePawn.LabelShortCap} "
+                        + $"({livePawn.thingIDNumber}) has multiple fingerprint-only copies; "
+                        + "leaving ambiguous legacy identities unresolved.");
                     continue;
                 }
 
                 ReplaceCounterpart(stale, livePawn);
+
+                // Snapshot rows are numeric: pointer repair alone would leave
+                // already-resolved family rows referring to an extinct ID.
+                // A genuine death still owns its historical ID, even when its
+                // object is destroyed; those numeric endpoints are ambiguous.
+                if (!all.Any(other => !ReferenceEquals(other, stale)
+                    && other.thingIDNumber == stale.thingIDNumber
+                    && (!other.Destroyed || other.Dead) && !other.Discarded))
+                {
+                    foreach (Pawn owner in all)
+                    {
+                        List<StargateRelation> rows = GetImplant(owner)?.relationships;
+                        if (rows == null) continue;
+                        foreach (StargateRelation row in rows.Where(row => row != null))
+                        {
+                            if (row.ownerId == stale.thingIDNumber) row.ownerId = livePawn.thingIDNumber;
+                            if (row.otherId == stale.thingIDNumber) row.otherId = livePawn.thingIDNumber;
+                        }
+                        Deduplicate(rows);
+                    }
+                }
 
                 if (Find.WorldPawns.Contains(stale))
                 {
@@ -476,6 +656,15 @@ namespace BetterRimworlds.Stargate.Services
             }
 
             return migrated;
+        }
+
+        private static bool LegacyIdentityMatches(Pawn live, Pawn stale)
+        {
+            string liveId = StargateTravelIdentity.GetTravelerId(live);
+            string staleId = StargateTravelIdentity.GetTravelerId(stale);
+            if (!string.IsNullOrEmpty(liveId) && !string.IsNullOrEmpty(staleId))
+                return string.Equals(liveId, staleId, StringComparison.Ordinal);
+            return StargateTravelIdentity.LegacyFingerprintMatches(live, stale);
         }
 
         private static List<Pawn> AllPawns()
@@ -524,6 +713,7 @@ namespace BetterRimworlds.Stargate.Services
                     indices.Add(i);
                 }
 
+                var remove = new List<int>();
                 foreach (List<int> indices in groups.Values)
                 {
                     if (indices.Count < 2)
@@ -554,10 +744,11 @@ namespace BetterRimworlds.Stargate.Services
                         int index = indices[i];
                         if (index != keep)
                         {
-                            rows.RemoveAt(index);
+                            remove.Add(index);
                         }
                     }
                 }
+                foreach (int index in remove.OrderByDescending(index => index)) rows.RemoveAt(index);
             }
         }
 

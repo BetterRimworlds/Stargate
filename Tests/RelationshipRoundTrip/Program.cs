@@ -51,7 +51,7 @@ static List<StargateRelation> Snapshot(Pawn pawn, params Pawn[] world)
 
 static List<StargateRelation> CloneRows(IEnumerable<StargateRelation> rows)
 {
-    return rows.Select(row => new StargateRelation(row.ownerId, row.otherId, row.relationship)).ToList();
+    return rows.Select(row => row.Clone()).ToList();
 }
 
 static void ResetWorld(params Pawn[] alive)
@@ -67,7 +67,8 @@ static int CountRows(Pawn owner, PawnRelationDef def, Pawn other)
 
 static (Pawn Gage, Pawn OldTiberius, Pawn NewTiberius, GateTravelerImplant NewImplant) RoundTrip(
     bool travelerId = true,
-    bool sameFingerprint = true)
+    bool sameFingerprint = true,
+    long? arrivalBirth = null)
 {
     Pawn gage = MakePawn(72945, "Gage", "Gage", "Aparock");
     Pawn oldTiberius = MakePawn(733263, "Tiberius", "Came", "Came");
@@ -88,29 +89,29 @@ static (Pawn Gage, Pawn OldTiberius, Pawn NewTiberius, GateTravelerImplant NewIm
         "Tiberius",
         sameFingerprint ? "Came" : "Renamed",
         "Came",
-        sameFingerprint ? -100 : -999);
+        arrivalBirth ?? (sameFingerprint ? -100 : -999));
     GateTravelerImplant newImplant = AddImplant(newTiberius, travelerId ? "travel-1" : null);
     newImplant.relationships = CloneRows(oldImplant.relationships);
 
     return (gage, oldTiberius, newTiberius, newImplant);
 }
 
-// 1. Control: the pre-fix rule skipped Destroyed pawns. The old departure
-// record survives, Gage keeps a row to it, and RestoreRelationships adds a
-// second row to the live pawn.
+// 1. Restore also repairs a proven stale endpoint when the caller missed
+// arrival reconciliation, rather than adding an equivalent object row.
 {
     var scenario = RoundTrip();
 
-    // Old collision policy was a no-op for destroyed records.
+    foreach (StargateRelation row in scenario.NewImplant.relationships) row.resolved = true;
+    // Simulate rows resolved against departure copies during load finalization.
     var lookup = StargateRelationshipService.BuildLookup(new[] { scenario.NewTiberius });
     StargateRelationshipService.RestoreAll(scenario.NewTiberius, lookup);
 
-    Check(CountRows(scenario.Gage, Definitions.Spouse, scenario.OldTiberius) == 1,
-        "control: old row still points at destroyed departure copy");
+    Check(CountRows(scenario.Gage, Definitions.Spouse, scenario.OldTiberius) == 0,
+        "restore fallback repoints proven destroyed departure endpoint");
     Check(CountRows(scenario.Gage, Definitions.Spouse, scenario.NewTiberius) == 1,
-        "control: restore creates a second spouse row to live pawn");
-    Check(scenario.Gage.relations.DirectRelations.Count(row => row.def == Definitions.Spouse) == 2,
-        "control reproduces duplicate Spouse rows after one round trip");
+        "restore fallback uses the live spouse object");
+    Check(scenario.Gage.relations.DirectRelations.Count(row => row.def == Definitions.Spouse) == 1,
+        "restore fallback does not duplicate equivalent spouse objects");
 }
 
 // 2. Fixed path: the arrival recognises its own destroyed departure copy,
@@ -146,6 +147,24 @@ static (Pawn Gage, Pawn OldTiberius, Pawn NewTiberius, GateTravelerImplant NewIm
     Check(!Find.WorldPawns.Contains(scenario.OldTiberius), "legacy destroyed copy removed");
     Check(CountRows(scenario.Gage, Definitions.Spouse, scenario.NewTiberius) == 1,
         "legacy spouse row retargeted");
+}
+
+// 3b. Legacy departure copies can have timeline-corrected birth ticks after a
+// prior round trip. Same ThingID, race/kind/gender, backstory and implant still
+// identify the local copy; BirthAbsTicks must not block the match.
+{
+    var scenario = RoundTrip(
+        travelerId: false,
+        arrivalBirth: -100 + 116_543_763);
+    var remaps = PawnThingIdClashPolicy.ResolveInboundClashes(new[] { scenario.NewTiberius });
+
+    Check(remaps.Count == 0, "timeline-drifted legacy copy is not remapped");
+    Check(!Find.WorldPawns.Contains(scenario.OldTiberius),
+        "timeline-drifted legacy destroyed copy removed");
+    Check(scenario.NewTiberius.thingIDNumber == 733263,
+        "timeline-drifted legacy arrival keeps its ThingID");
+    Check(CountRows(scenario.Gage, Definitions.Spouse, scenario.NewTiberius) == 1,
+        "timeline-drifted legacy spouse row retargeted");
 }
 
 // 4. A genuinely different living pawn with the same numeric ID must not be
@@ -234,6 +253,189 @@ static (Pawn Gage, Pawn OldTiberius, Pawn NewTiberius, GateTravelerImplant NewIm
     Check(CountRows(gage, Definitions.Spouse, oldTiberius) == 0, "no spouse row remains on old ID");
 }
 
+// Missing living endpoints survive repeated departures; once resolved, a
+// relationship deliberately removed during play is not revived from memory.
+{
+    Pawn traveler = MakePawn(810, "Traveler", "Traveler", "Family");
+    Pawn absent = MakePawn(811, "Living", "Living", "Elsewhere");
+    var implant = AddImplant(traveler, "pending-test");
+    traveler.relations.AddDirectRelation(Definitions.Parent, absent);
+    traveler.relations.DirectRelations[0].startTicks = 456789;
+    implant.relationships = Snapshot(traveler, traveler, absent);
+    Check(implant.relationships.Single().Clone().startTicks == 456789, "capture and clone preserve startTicks");
+    traveler.relations.DirectRelations.Clear();
+    ResetWorld(traveler);
+    for (int i = 0; i < 3; i++)
+    {
+        Check(StargateRelationshipService.RestoreAll(traveler, StargateRelationshipService.BuildLookup()) == 0,
+            "missing living endpoint stays unresolved");
+        implant.relationships = StargateRelationshipService.CaptureDeparture(traveler, new[] { traveler }, implant.relationships);
+        Check(implant.relationships.Count == 1 && implant.relationships[0].startTicks == 456789,
+            "unresolved snapshot survives repeated departure");
+    }
+    Check(Find.WorldPawns.AllPawnsAliveOrDead.Count == 0, "missing living pawn not manufactured");
+    StargateRelationshipService.RestoreAll(traveler, StargateRelationshipService.BuildLookup(new[] { absent }));
+    traveler.relations.DirectRelations.Clear();
+    implant.relationships = StargateRelationshipService.CaptureDeparture(traveler, new[] { traveler, absent }, implant.relationships);
+    Check(implant.relationships.Count == 0, "resolved then removed relationship is not resurrected");
+}
+// Rehydrating multiple historical spouses must never call vanilla social-event
+// insertion (whose romance workers can convert Spouse into ExSpouse).
+{
+    Pawn traveler = MakePawn(820, "Traveler", "Traveler", "Family");
+    Pawn first = MakePawn(821, "Same", "Same", "Name");
+    Pawn second = MakePawn(822, "Same", "Same", "Name");
+    var implant = AddImplant(traveler, "romance-test");
+    implant.relationships = new List<StargateRelation> {
+        new(820, 821, "Spouse") { startTicks = 12 },
+        new(820, 822, "Spouse") { startTicks = 34 },
+        new(821, 820, "Spouse") { startTicks = 56 },
+        new(820, 821, "ExSpouse") { startTicks = 7 }
+    };
+    ResetWorld(traveler, first, second);
+    traveler.relations.DirectRelations.Add(new DirectPawnRelation
+        { def = Definitions.Spouse, otherPawn = first, startTicks = 999 });
+    Pawn_RelationsTracker.AddCalls = 0;
+    StargateRelationshipService.RestoreAll(traveler, StargateRelationshipService.BuildLookup());
+    Check(Pawn_RelationsTracker.AddCalls == 0, "restore never invokes romance lifecycle insertion");
+    Check(traveler.relations.DirectRelations.First(row => row.otherPawn == first && row.def == Definitions.Spouse).startTicks == 12,
+        "snapshot corrects a timestamp changed during load before restoration");
+    Check(CountRows(traveler, Definitions.Spouse, first) == 1 && CountRows(traveler, Definitions.Spouse, second) == 1,
+        "multiple spouse IDs preserved despite identical names");
+    Check(CountRows(traveler, Definitions.ExSpouse, first) == 0 && traveler.relations.DirectRelations.Count == 2,
+        "obsolete ExSpouse snapshot cannot conflict with current Spouse");
+    Check(first.relations.DirectRelations.Single().startTicks == 56, "directed reciprocal timestamp preserved independently");
+    Check(StargateRelationshipService.RestoreAll(traveler, StargateRelationshipService.BuildLookup()) == 0,
+        "romance restoration idempotent");
+    Check(new StargateRelation().startTicks == -1, "legacy snapshot has unknown timestamp sentinel");
+}
+
+// Legacy arrival must include unspawned co-travelers when retiring ghosts.
+{
+    Pawn ghost = MakePawn(1884832, "Brianna", "Briana", "Came");
+    AddImplant(ghost, "briana");
+    ghost.Destroyed = true;
+    Pawn arrival = MakePawn(1884832, "Brianna", "Briana", "Came");
+    var implant = AddImplant(arrival, "briana");
+    Pawn lucy = MakePawn(1889145, "Lucy", "Lucy", "Came");
+    Pawn belle = MakePawn(1884842, "Belle", "Belle", "Came");
+    Pawn mother = MakePawn(643845, "Synadenos", "Synadenos", "Came");
+    mother.Dead = true;
+    Pawn father = MakePawn(4548562, "Tiberius", "Tiberius", "Came");
+    lucy.relations.AddDirectRelation(Definitions.Parent, ghost);
+    lucy.relations.AddDirectRelation(Definitions.Parent, arrival);
+    lucy.needs.mood.thoughts.memories.Memories.Add(new Thought_Memory { otherPawn = ghost });
+    lucy.playerSettings.Master = ghost;
+    arrival.relations.AddDirectRelation(Definitions.Parent, ghost); // self-kinship artifact
+    arrival.relations.AddDirectRelation(Definitions.Parent, mother);
+    belle.relations.AddDirectRelation(Definitions.Parent, father);
+    implant.relationships.Add(new StargateRelation(1884832, 4548562, "Parent") { resolved = true });
+    ResetWorld(mother, father);
+    Find.WorldPawns.Add(ghost);
+    PawnThingIdClashPolicy.ResolveInboundClashes(new[] { arrival, lucy, belle });
+    StargateRelationshipService.RestoreAll(arrival,
+        StargateRelationshipService.BuildLookup(new[] { arrival, lucy, belle }));
+    Check(CountRows(lucy, Definitions.Parent, arrival) == 1
+        && CountRows(lucy, Definitions.Parent, ghost) == 0,
+        "unspawned inbound daughter uses one canonical parent object");
+    Check(lucy.needs.mood.thoughts.memories.Memories.Single().otherPawn == arrival
+        && lucy.playerSettings.Master == arrival,
+        "legacy inbound memories and masters canonicalize before ghost removal");
+    Check(CountRows(arrival, Definitions.Parent, arrival) == 0,
+        "retired own copy cannot produce self-kinship");
+    Check(CountRows(arrival, Definitions.Parent, mother) == 1 && mother.Dead,
+        "actual deceased mother is preserved");
+    Check(CountRows(arrival, Definitions.Parent, father) == 1
+        && belle.relations.DirectRelations.Any(row => row.otherPawn == father),
+        "resolved snapshot restores shared canonical parent for implied siblings");
+    Check(ghost.relations.DirectRelations.Count == 0 && !Find.WorldPawns.Contains(ghost),
+        "retired copy cannot repopulate reverse references");
+}
+
+// Changed IDs and time-travel fingerprints are safe with persistent identity;
+// names/backstories without that evidence must remain unresolved.
+{
+    Pawn live = MakePawn(910, "Brianna", "Briana", "Came", 39587060);
+    AddImplant(live, "proven-briana");
+    Pawn child = MakePawn(911, "Lucy", "Lucy", "Came");
+    Pawn first = MakePawn(1178027, "Brianna", "Briana", "Came", 43656187);
+    Pawn second = MakePawn(1543643, "Brianna", "Briana", "Came", 43072164);
+    Pawn unproven = MakePawn(1632659, "Brianna", "Briana", "Came", 42351804);
+    AddImplant(first, "proven-briana");
+    AddImplant(second, "proven-briana");
+    AddImplant(unproven, null);
+    first.Destroyed = second.Destroyed = unproven.Destroyed = true;
+    child.relations.AddDirectRelation(Definitions.Parent, first);
+    child.relations.AddDirectRelation(Definitions.Parent, second);
+    ResetWorld(live, child);
+    Find.WorldPawns.Add(first); Find.WorldPawns.Add(second); Find.WorldPawns.Add(unproven);
+    Check(StargateRelationshipService.MigrateLegacySplitRecords() == 2,
+        "multiple changed-ID travel copies migrate only with proven identity");
+    Check(CountRows(child, Definitions.Parent, live) == 1,
+        "accumulated travel copies collapse to one family endpoint");
+    Check(Find.WorldPawns.Contains(unproven),
+        "drifted identity-less historical namesake remains unresolved");
+}
+
+// A real death is never a departure, even when an older living import has
+// exactly the same traveler identity and birth fingerprint.
+foreach (bool destroyed in new[] { false, true })
+{
+    Pawn dead = MakePawn(970, "Dead", "Dead", "Traveler");
+    AddImplant(dead, "deceased-traveler");
+    dead.Dead = true; dead.Destroyed = destroyed;
+    Pawn child = MakePawn(971, "Child", "Child", "Family");
+    child.relations.AddDirectRelation(Definitions.Parent, dead);
+    Pawn incoming = MakePawn(970, "Dead", "Dead", "Traveler");
+    AddImplant(incoming, "deceased-traveler");
+    ResetWorld(child);
+    Find.WorldPawns.Add(dead);
+    var remaps = PawnThingIdClashPolicy.ResolveInboundClashes(new[] { incoming });
+    Check(remaps.Count == 1 && incoming.thingIDNumber != dead.thingIDNumber,
+        "living snapshot colliding with real deceased pawn receives a separate ID");
+    Check(Find.WorldPawns.Contains(dead) && dead.Dead
+        && CountRows(child, Definitions.Parent, dead) == 1
+        && CountRows(child, Definitions.Parent, incoming) == 0,
+        "genuine deceased object and family references survive arrival without resurrection");
+    PawnsFinder.Set(child, incoming);
+    Check(StargateRelationshipService.MigrateLegacySplitRecords() == 0 && Find.WorldPawns.Contains(dead),
+        "legacy migration never consumes medically dead traveler records");
+}
+
+// Duplicate groups share one index space. Removing an early group's rows
+// must not shift later groups or remove unrelated relationships.
+{
+    Pawn owner = MakePawn(980, "Owner", "Owner", "Family");
+    Pawn spouse = MakePawn(981, "Spouse", "Spouse", "Family");
+    Pawn parent = MakePawn(982, "Parent", "Parent", "Family");
+    Pawn unrelated = MakePawn(983, "Other", "Other", "Family");
+    owner.relations.DirectRelations.AddRange(new[] {
+        new DirectPawnRelation { def = Definitions.Spouse, otherPawn = spouse, startTicks = 10 },
+        new DirectPawnRelation { def = Definitions.Parent, otherPawn = parent, startTicks = 20 },
+        new DirectPawnRelation { def = Definitions.Spouse, otherPawn = spouse, startTicks = 30 },
+        new DirectPawnRelation { def = Definitions.Parent, otherPawn = unrelated, startTicks = 40 },
+        new DirectPawnRelation { def = Definitions.Parent, otherPawn = parent, startTicks = 50 },
+        new DirectPawnRelation { def = Definitions.Spouse, otherPawn = spouse, startTicks = 60 }
+    });
+    spouse.relations.DirectRelations.AddRange(new[] {
+        new DirectPawnRelation { def = Definitions.Spouse, otherPawn = owner },
+        new DirectPawnRelation { def = Definitions.Spouse, otherPawn = owner }
+    });
+    ResetWorld(owner, spouse, parent, unrelated);
+    StargateRelationshipService.RepairAllDirectRelations();
+    Check(owner.relations.DirectRelations.Count == 3
+        && CountRows(owner, Definitions.Spouse, spouse) == 1
+        && CountRows(owner, Definitions.Parent, parent) == 1
+        && CountRows(owner, Definitions.Parent, unrelated) == 1
+        && owner.relations.DirectRelations.Single(row => row.otherPawn == unrelated).startTicks == 40,
+        "interspersed duplicate groups deduplicate without shifting unrelated rows");
+    Check(CountRows(spouse, Definitions.Spouse, owner) == 1,
+        "duplicate cleanup preserves one reciprocal spouse half");
+    StargateRelationshipService.RepairAllDirectRelations();
+    Check(owner.relations.DirectRelations.Count == 3 && spouse.relations.DirectRelations.Count == 1,
+        "multi-group duplicate cleanup is idempotent");
+}
+
 Console.WriteLine("Relationship round-trip regression harness passed.");
 
 namespace BetterRimworlds.Stargate
@@ -295,12 +497,14 @@ namespace RimWorld
         {
             defName = "Parent"
         };
+        public static readonly PawnRelationDef ExSpouse = new PawnRelationDef { defName = "ExSpouse", reflexive = true };
 
         static Definitions()
         {
             DefDatabase<PawnRelationDef>.Register(Spouse);
             DefDatabase<PawnRelationDef>.Register(Fiance);
             DefDatabase<PawnRelationDef>.Register(Parent);
+            DefDatabase<PawnRelationDef>.Register(ExSpouse);
         }
     }
 
@@ -356,6 +560,7 @@ namespace Verse
 
     public static class Scribe_Values
     {
+        public static void Look(ref bool value, string key, bool defaultValue = false) { }
         public static void Look(ref int value, string key, int defaultValue = 0)
         {
         }
@@ -400,6 +605,9 @@ namespace Verse
     {
         public int thingIDNumber;
         public bool Spawned;
+        public ThingOwner holdingOwner;
+        public RimWorld.ThingDef def;
+        public void DeSpawn() => Spawned = false;
 
         public string ToStringSafe()
         {
@@ -451,6 +659,7 @@ namespace Verse
 
     public class Pawn_RelationsTracker
     {
+        public static int AddCalls;
         private readonly Pawn pawn;
         private readonly HashSet<Pawn> pawnsWithDirectRelationsWithMe = new HashSet<Pawn>();
 
@@ -463,6 +672,7 @@ namespace Verse
 
         public void AddDirectRelation(RimWorld.PawnRelationDef def, Pawn otherPawn)
         {
+            AddCalls++;
             if (def == null || otherPawn == null || otherPawn == pawn)
             {
                 return;
@@ -504,17 +714,20 @@ namespace Verse
 
     public class Pawn : Thing
     {
+        public string ThingID => (def?.defName ?? "Human") + thingIDNumber;
         public bool Dead;
         public bool Destroyed;
         public bool Discarded;
         public RimWorld.Gender gender;
         public Name Name;
-        public RimWorld.ThingDef def;
         public RimWorld.PawnKindDef kindDef;
         public AgeTracker ageTracker = new AgeTracker();
         public StoryTracker story = new StoryTracker();
         public HealthTracker health = new HealthTracker();
         public Pawn_RelationsTracker relations;
+        public RaceProperties RaceProps = new RaceProperties { Humanlike = true };
+        public Pawn_PlayerSettings playerSettings = new Pawn_PlayerSettings();
+        public NeedsTracker needs = new NeedsTracker();
 
         public Pawn()
         {
@@ -578,6 +791,7 @@ namespace Verse
 
     public static class Find
     {
+        public static RimWorld.Planet.World World = new RimWorld.Planet.World();
         public static WorldPawns WorldPawns = new WorldPawns();
         public static UniqueIDsManager UniqueIDsManager = new UniqueIDsManager();
         public static List<Map> Maps = new List<Map>();

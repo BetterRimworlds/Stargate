@@ -52,23 +52,21 @@ namespace BetterRimworlds.Stargate.Saving
 
                 int oldId = pawn.thingIDNumber;
 
-                // A destroyed/dead record with the same ID is either this
-                // traveller's own departure copy or an unrelated historical
-                // record. Only the former is safe to remove.
+                // Only a destroyed but medically living record can be a
+                // departure copy. A genuine death keeps its historical object,
+                // even when importing an older living snapshot of that pawn.
                 List<Pawn> staleCopies = existing
                     .Where(candidate => candidate != null
                         && candidate.thingIDNumber == oldId
                         && !candidate.Spawned
-                        && (candidate.Destroyed
-                            || candidate.Dead
-                            || Find.WorldPawns.AllPawnsDead.Contains(candidate))
+                        && candidate.Destroyed && !candidate.Dead
                         && StargateTravelIdentity.SameDepartureCopy(pawn, candidate))
                     .ToList();
 
                 if (staleCopies.Count == 1)
                 {
                     Pawn stale = staleCopies[0];
-                    if (RemoveStaleDepartureCopy(stale, pawn, existing))
+                    if (RemoveStaleDepartureCopy(stale, pawn, existing, inbound))
                     {
                         if (!existing.Any(candidate => candidate != stale
                                 && candidate.thingIDNumber == oldId))
@@ -169,7 +167,7 @@ namespace BetterRimworlds.Stargate.Saving
         private static bool RemoveStaleDepartureCopy(
             Pawn stale,
             Pawn traveler,
-            List<Pawn> existing)
+            List<Pawn> existing, IEnumerable<Pawn> inbound)
         {
             if (!Find.WorldPawns.Contains(stale))
             {
@@ -179,7 +177,7 @@ namespace BetterRimworlds.Stargate.Saving
                 return false;
             }
 
-            StargateRelationshipService.ReplaceCounterpart(stale, traveler);
+            StargateRelationshipService.ReplaceCounterpart(stale, traveler, inbound);
             Find.WorldPawns.RemovePawn(stale);
             existing.Remove(stale);
 

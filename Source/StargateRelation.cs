@@ -22,6 +22,9 @@ namespace BetterRimworlds.Stargate
         public int otherId = -1;
 
         public string relationship;
+        public int startTicks = -1;
+        // A resolved snapshot must not resurrect a relationship later removed in play.
+        public bool resolved;
 
         public StargateRelation()
         {
@@ -39,11 +42,14 @@ namespace BetterRimworlds.Stargate
             Scribe_Values.Look(ref this.ownerId, "owner", -1);
             Scribe_Values.Look(ref this.otherId, "pawn", -1);
             Scribe_Values.Look(ref this.relationship, "relationship");
+            Scribe_Values.Look(ref this.startTicks, "startTicks", -1);
+            Scribe_Values.Look(ref this.resolved, "resolved", false);
         }
 
         public StargateRelation Clone()
         {
-            return new StargateRelation(this.ownerId, this.otherId, this.relationship);
+            return new StargateRelation(this.ownerId, this.otherId, this.relationship)
+            { startTicks = this.startTicks, resolved = this.resolved };
         }
 
         public string Key => this.ownerId + ":" + this.otherId + ":" + (this.relationship ?? string.Empty);

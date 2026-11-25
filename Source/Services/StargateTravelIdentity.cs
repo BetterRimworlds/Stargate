@@ -5,9 +5,9 @@ using Verse;
 
 namespace BetterRimworlds.Stargate.Services
 {
-    /// Identity used only to recognise a traveller's own destroyed departure
-    /// record. It is deliberately not used to decide that two arbitrary pawns
-    /// are the same person.
+    /// Identity used to reconcile explicitly retained offworld departures, and
+    /// to recognise legacy destroyed departure copies. It is deliberately not
+    /// used to merge arbitrary untracked pawns.
     internal static class StargateTravelIdentity
     {
         internal static string EnsureTravelerId(GateTravelerImplant implant)
@@ -69,25 +69,17 @@ namespace BetterRimworlds.Stargate.Services
                 return string.Equals(incomingTraveler, existingTraveler, StringComparison.Ordinal);
             }
 
-            // One or both records predate travellerId. Match them only when the
-            // complete birth/backstory fingerprint agrees and both records
-            // carry the Gate Traveler implant. This is the same evidence the
-            // old identity code used, restricted to the local departure copy
-            // (which cannot have drifted because it was created at departure).
-            return LegacyFingerprintMatches(incoming, existing);
+            // One or both records predate travellerId. Match the local departure
+            // copy by race/kind/gender and backstory. BirthAbsTicks cannot be
+            // compared here: timeline correction mutates it in transit, and
+            // repeated legacy round trips leave the two copies arbitrarily far
+            // apart even though they are the same pawn with the same ThingID.
+            return LegacyDepartureIdentityMatches(incoming, existing);
         }
 
         internal static bool LegacyFingerprintMatches(Pawn first, Pawn second)
         {
-            if (first == null || second == null
-                || first.def != second.def
-                || first.kindDef != second.kindDef
-                || first.gender != second.gender)
-            {
-                return false;
-            }
-
-            if (GetImplant(first) == null || GetImplant(second) == null)
+            if (!LegacyIdentityFieldsMatch(first, second))
             {
                 return false;
             }
@@ -97,24 +89,59 @@ namespace BetterRimworlds.Stargate.Services
                 && firstPrint.Equals(secondPrint);
         }
 
-        private static bool TryFingerprint(Pawn pawn, out Fingerprint fingerprint)
+        private static bool LegacyDepartureIdentityMatches(Pawn first, Pawn second)
         {
-            fingerprint = default;
+            if (!LegacyIdentityFieldsMatch(first, second))
+            {
+                return false;
+            }
 
-            if (pawn?.story == null || pawn.ageTracker == null)
+            return TryBackstory(first, out object firstChildhood, out object firstAdulthood)
+                && TryBackstory(second, out object secondChildhood, out object secondAdulthood)
+                && object.Equals(firstChildhood, secondChildhood)
+                && object.Equals(firstAdulthood, secondAdulthood);
+        }
+
+        private static bool LegacyIdentityFieldsMatch(Pawn first, Pawn second)
+        {
+            if (first == null || second == null
+                || first.def != second.def
+                || first.kindDef != second.kindDef
+                || first.gender != second.gender)
+            {
+                return false;
+            }
+
+            return GetImplant(first) != null && GetImplant(second) != null;
+        }
+
+        private static bool TryBackstory(Pawn pawn, out object childhood, out object adulthood)
+        {
+            childhood = null;
+            adulthood = null;
+
+            if (pawn?.story == null)
             {
                 return false;
             }
 
 #if RIMWORLD12 || RIMWORLD13
-            object childhood = pawn.story.childhood;
-            object adulthood = pawn.story.adulthood;
+            childhood = pawn.story.childhood;
+            adulthood = pawn.story.adulthood;
 #else
-            object childhood = pawn.story.Childhood;
-            object adulthood = pawn.story.Adulthood;
+            childhood = pawn.story.Childhood;
+            adulthood = pawn.story.Adulthood;
 #endif
 
-            if (childhood == null && adulthood == null)
+            return childhood != null || adulthood != null;
+        }
+
+        private static bool TryFingerprint(Pawn pawn, out Fingerprint fingerprint)
+        {
+            fingerprint = default;
+
+            if (pawn?.ageTracker == null
+                || !TryBackstory(pawn, out object childhood, out object adulthood))
             {
                 return false;
             }

@@ -18,6 +18,13 @@ Verse/RimWorld doubles. It covers:
 * exact duplicate direct rows normalised while distinct Parent targets survive;
 * legacy split migration (destroyed 733263 into live 3675077 with a changed
   nickname).
+* repeated unresolved departures, missing living endpoints, and resolved relationships
+  deliberately removed in play;
+* capture/clone/restore timestamps, directed reciprocal timestamps, legacy defaults,
+  idempotence and snapshot restoration without romance lifecycle callbacks or
+  indiscriminate removal of legitimate ExSpouse history.
 
 This is a deterministic helper harness, not a full RimWorld Scribe lifecycle
-test. The production assembly is additionally built for RimWorld 1.2 through 1.6.
+test. In particular, the actual SaveThings XML/Scribe load lifecycle and implant
+ExposeData require in-game validation. Production builds must redirect OutputPath
+away from the configured /rimworld mod folders when validating without deployment.

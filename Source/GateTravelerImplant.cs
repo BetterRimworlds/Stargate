@@ -35,8 +35,7 @@ namespace BetterRimworlds.Stargate
     public partial class GateTravelerImplant : Hediff_Implant
     {
         // ThingID-keyed relationship rows for both sides of every relationship
-        // that touched this pawn at gate-entry time. No names or backstories
-        // are stored or consulted.
+        // that touched this pawn at gate-entry time. Names are never used for matching.
         public List<StargateRelation> relationships = new List<StargateRelation>();
 
         // Stable identity for this physical traveller. It is assigned once,
@@ -97,8 +96,7 @@ namespace BetterRimworlds.Stargate
             this.ExposeResearchData();
         }
 
-        /// Replaces this implant's snapshot with both sides of every
-        /// relationship the pawn currently has.
+        /// Refreshes live relationships and retains only previously unresolved memory.
         public void CaptureRelationships()
         {
             if (this.pawn?.relations == null)
@@ -108,9 +106,10 @@ namespace BetterRimworlds.Stargate
 
             Services.StargateTravelIdentity.EnsureTravelerId(this);
 
-            this.relationships = Services.StargateRelationshipService.Capture(
+            this.relationships = Services.StargateRelationshipService.CaptureDeparture(
                 this.pawn,
-                PawnsFinder.All_AliveOrDead);
+                PawnsFinder.All_AliveOrDead, this.relationships);
+        }
         }
 
         /// Adds any locally resolvable live relation that is not yet in the
