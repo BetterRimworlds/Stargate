@@ -57,7 +57,8 @@ public static class StargateLoadIdRemapper
             // so later vanilla allocations remain safe too. Include the inbound
             // IDs to give every imported gene a genuinely fresh identity.
             int highestId = importedGenes.Max(gene => gene.loadID);
-            foreach (Pawn pawn in PawnsFinder.All_AliveOrDead.Concat(Find.WorldPawns.AllPawnsAliveOrDead))
+            foreach (Pawn pawn in PawnsFinder.All_AliveOrDead.Concat(Find.WorldPawns.AllPawnsAliveOrDead)
+                .Concat(StargateOffworldTravelers.All))
             {
                 if (pawn?.genes == null)
                 {

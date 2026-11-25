@@ -10,6 +10,8 @@
     <Compile Include="../../Source/StargateDeadPawn.cs" Link="StargateDeadPawn.cs" />
     <Compile Include="../../Source/Services/StargateDeadPawnArchive.cs" Link="StargateDeadPawnArchive.cs" />
     <Compile Include="../../Source/Services/StargateTravelIdentity.cs" Link="StargateTravelIdentity.cs" />
+    <Compile Include="../../Source/Services/StargateOffworldTravelers.cs" Link="StargateOffworldTravelers.cs" />
+    <Compile Include="../../Source/OffworldTravelerPatches.cs" Link="OffworldTravelerPatches.cs" />
     <Compile Include="../../Source/Services/StargateRelationshipService.cs" Link="StargateRelationshipService.cs" />
     <Compile Include="../../Source/Saving/PawnThingIdClashPolicy.cs" Link="PawnThingIdClashPolicy.cs" />
   </ItemGroup>

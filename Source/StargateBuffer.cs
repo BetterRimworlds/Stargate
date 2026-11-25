@@ -196,15 +196,26 @@ namespace BetterRimworlds.Stargate
 
         public void TransmitContents()
         {
-            // Flush runtime implant research into its scribed representation immediately
-            // before buffer XML write.
-            this.PreparePawnsForStargateSerialization();
-
-            SaveThings.save(this.InnerListForReading, this.StargateBufferFilePath);
+            var knownPawns = StargateRelationshipService.BuildLookup().Values
+                .Concat(this.InnerListForReading.OfType<Pawn>()).ToList();
+            List<Pawn> retained = this.InnerListForReading.OfType<Pawn>()
+                .Where(pawn => StargateOffworldTravelers.ShouldRetain(pawn, knownPawns)).ToList();
+            StargateOffworldTravelers.Current.PublishDeparture(retained, () =>
+            {
+                // Validate the complete retention batch before publishing any copy.
+                this.PreparePawnsForStargateSerialization();
+                SaveThings.save(this.InnerListForReading, this.StargateBufferFilePath);
+            });
 
             for (int a = this.InnerListForReading.Count - 1; a >= 0; --a)
             {
                 var thing = this.InnerListForReading[a];
+
+                if (thing is Pawn traveler && retained.Contains(traveler))
+                {
+                    StargateOffworldTravelers.Current.Retain(traveler);
+                    continue;
+                }
 
                 if (thing.Destroyed == false)
                 {
@@ -306,10 +317,13 @@ namespace BetterRimworlds.Stargate
                 return null;
             }
 
+            StargateOffworldTravelers.ValidateInboundFile(this.StargateBufferFilePath);
             var loadResponse = SaveThings.load(ref inboundBuffer, this.StargateBufferFilePath);
             originalTimelineTicks = loadResponse.Item1;
 
             List<Pawn> inboundPawns = inboundBuffer.OfType<Pawn>().ToList();
+
+            StargateOffworldTravelers.Current?.Reconcile(inboundPawns);
 
             // ThingID is the identity. A live duplicate in this save gets a
             // "[dupe]" name and a fresh ThingID; a dead stale record is removed

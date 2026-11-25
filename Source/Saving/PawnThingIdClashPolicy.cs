@@ -151,7 +151,8 @@ namespace BetterRimworlds.Stargate.Saving
             var result = new List<Pawn>();
 
             foreach (Pawn pawn in PawnsFinder.All_AliveOrDead
-                .Concat(Find.WorldPawns.AllPawnsAliveOrDead))
+                .Concat(Find.WorldPawns.AllPawnsAliveOrDead)
+                .Concat(StargateOffworldTravelers.All))
             {
                 if (pawn == null || inboundSet.Contains(pawn) || !seen.Add(pawn))
                 {

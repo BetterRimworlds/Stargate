@@ -4,6 +4,14 @@ using BetterRimworlds.Stargate.Services;
 using RimWorld;
 using Verse;
 
+if (args.Contains("--identity-reconciliation"))
+{
+    IdentityReconciliationTests.Run();
+    return;
+}
+
+IdentityReconciliationTests.Run();
+
 static void Check(bool ok, string message)
 {
     if (!ok)
@@ -473,6 +481,7 @@ foreach (bool destroyed in new[] { false, true })
         "multi-group duplicate cleanup is idempotent");
 }
 
+OffworldLifecycleTests.Run();
 Console.WriteLine("Relationship round-trip regression harness passed.");
 
 namespace BetterRimworlds.Stargate

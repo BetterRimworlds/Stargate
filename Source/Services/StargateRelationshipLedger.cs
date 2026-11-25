@@ -97,6 +97,7 @@ namespace BetterRimworlds.Stargate.Services
             };
 
             foreach (Pawn pawn in PawnsFinder.All_AliveOrDead
+                .Concat(StargateOffworldTravelers.All)
                 .Where(IsTracked)
                 .GroupBy(pawn => pawn.thingIDNumber)
                 .Select(group => group.First())

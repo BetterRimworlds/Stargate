@@ -51,7 +51,7 @@ namespace BetterRimworlds.Stargate.Services
                 Add(result, pawnId, relation);
             }
 
-            foreach (Pawn other in allPawns ?? Enumerable.Empty<Pawn>())
+            foreach (Pawn other in (allPawns ?? Enumerable.Empty<Pawn>()).Concat(StargateOffworldTravelers.All))
             {
                 if (other == null || other == pawn || other.relations?.DirectRelations == null)
                 {
@@ -134,6 +134,7 @@ namespace BetterRimworlds.Stargate.Services
 
             foreach (Pawn pawn in PawnsFinder.All_AliveOrDead
                 .Concat(Find.WorldPawns.AllPawnsAliveOrDead)
+                .Concat(StargateOffworldTravelers.All)
                 .Concat(extra ?? Enumerable.Empty<Pawn>()))
             {
                 if (pawn == null || pawn.Discarded || (pawn.Destroyed && !pawn.Dead))
@@ -543,6 +544,7 @@ namespace BetterRimworlds.Stargate.Services
                 .Where(pawn => !pawn.Dead
                     && !pawn.Destroyed
                     && !pawn.Discarded
+                    && !StargateOffworldTravelers.Contains(pawn)
                     && pawn.relations != null
                     && StargateTravelIdentity.GetImplant(pawn) != null)
                 .ToList();
@@ -673,7 +675,8 @@ namespace BetterRimworlds.Stargate.Services
             var result = new List<Pawn>();
 
             foreach (Pawn pawn in PawnsFinder.All_AliveOrDead
-                .Concat(Find.WorldPawns.AllPawnsAliveOrDead))
+                .Concat(Find.WorldPawns.AllPawnsAliveOrDead)
+                .Concat(StargateOffworldTravelers.All))
             {
                 if (pawn != null && seen.Add(pawn))
                 {
