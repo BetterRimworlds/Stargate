@@ -16,6 +16,12 @@ if (args.Contains("--biocode-return"))
     return;
 }
 
+if (args.Contains("--non-pawn-remap"))
+{
+    NonPawnThingIdRemapTests.Run();
+    return;
+}
+
 IdentityReconciliationTests.Run();
 
 static void Check(bool ok, string message)
@@ -489,6 +495,7 @@ foreach (bool destroyed in new[] { false, true })
 
 OffworldLifecycleTests.Run();
 BiocodeReturnTests.Run();
+NonPawnThingIdRemapTests.Run();
 Console.WriteLine("Relationship round-trip regression harness passed.");
 
 namespace BetterRimworlds.Stargate
@@ -522,6 +529,7 @@ namespace RimWorld
 
     public class ThingDef : Def
     {
+        public bool HasThingIDNumber = true;
     }
 
     public class PawnKindDef : Def
@@ -660,7 +668,7 @@ namespace Verse
         public override string ToStringShort => Name;
     }
 
-    public class Thing
+    public class Thing : ILoadReferenceable
     {
         public int thingIDNumber;
         public bool Spawned;
@@ -668,9 +676,14 @@ namespace Verse
         public RimWorld.ThingDef def;
         public void DeSpawn() => Spawned = false;
 
+        public string ThingID =>
+            def != null && !def.HasThingIDNumber
+                ? def.defName
+                : (def?.defName ?? GetType().Name) + thingIDNumber;
+
         public virtual string GetUniqueLoadID()
         {
-            return "Thing_" + (def?.defName ?? GetType().Name) + thingIDNumber;
+            return "Thing_" + ThingID;
         }
 
         public string ToStringSafe()
@@ -694,14 +707,20 @@ namespace Verse
     {
     }
 
-    public class Hediff
+    public class Hediff : ILoadReferenceable
     {
         public HediffDef def;
+        public int loadID;
+        public Pawn pawn;
+
+        public virtual string GetUniqueLoadID()
+        {
+            return "Hediff_" + loadID;
+        }
     }
 
     public class Hediff_Implant : Hediff
     {
-        public Pawn pawn;
     }
 
     public class HediffSet
@@ -776,9 +795,9 @@ namespace Verse
         }
     }
 
-    public class Pawn : Thing
+    public class Pawn : Thing, IVerbOwner
     {
-        public string ThingID => (def?.defName ?? "Human") + thingIDNumber;
+        public new string ThingID => (def?.defName ?? "Human") + thingIDNumber;
         public bool Dead;
         public bool Destroyed;
         public bool Discarded;
@@ -796,6 +815,12 @@ namespace Verse
         public Pawn_EquipmentTracker equipment;
         public Pawn_InventoryTracker inventory;
         public Pawn_CarryTracker carryTracker;
+        public RimWorld.Pawn_GeneTracker genes;
+        public VerbTracker verbTracker;
+
+        public VerbTracker VerbTracker => verbTracker;
+
+        public string UniqueVerbOwnerID() => GetUniqueLoadID();
 
         public Pawn()
         {
@@ -841,10 +866,32 @@ namespace Verse
     public class UniqueIDsManager
     {
         private int next = 100000;
+        private int nextHediffID = 200000;
+        private int nextGeneID = 300000;
+
+        public void SetNextThingId(int value)
+        {
+            next = value;
+        }
+
+        public void SetNextHediffId(int value)
+        {
+            nextHediffID = value;
+        }
 
         public int GetNextThingID()
         {
             return next++;
+        }
+
+        public int GetNextHediffID()
+        {
+            return nextHediffID++;
+        }
+
+        public int GetNextGeneID()
+        {
+            return nextGeneID++;
         }
     }
 

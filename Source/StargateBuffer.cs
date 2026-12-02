@@ -338,12 +338,31 @@ namespace BetterRimworlds.Stargate
 
             // Restore both sides of every stored relationship by ThingID.
             Dictionary<int, Pawn> lookup = StargateRelationshipService.BuildLookup(inboundPawns);
+            var batchPendingBiocodes = new Dictionary<string, string>(StringComparer.Ordinal);
             StargateBiocodeService.RestoreInboundBiocodes(
                 inboundBuffer,
                 capturedBiocodes,
                 lookup,
-                StargateOffworldTravelers.Current?.PendingBiocodes
+                batchPendingBiocodes
             );
+
+            // Assign fresh destination-world ThingIDs (and remap owned verb loadIDs)
+            // to every imported non-pawn Thing before spawning. Runs after
+            // RestoreInboundBiocodes so captured XML biocodes match pre-remapping IDs,
+            // while re-keying any pending biocodes from this batch to the fresh IDs.
+            StargateLoadIdRemapper.RemapImportedNonPawnThingIds(
+                inboundBuffer,
+                pendingBiocodesToRekey: batchPendingBiocodes
+            );
+
+            if (batchPendingBiocodes.Count > 0 && StargateOffworldTravelers.Current?.PendingBiocodes != null)
+            {
+                foreach (KeyValuePair<string, string> entry in batchPendingBiocodes)
+                {
+                    StargateOffworldTravelers.Current.PendingBiocodes[entry.Key] = entry.Value;
+                }
+            }
+
             StargateBiocodeService.ResolvePendingBiocodes(
                 lookup,
                 StargateOffworldTravelers.Current?.PendingBiocodes,

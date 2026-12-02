@@ -42,6 +42,7 @@ namespace BetterRimworlds.Stargate.Saving
             var inboundSet = new HashSet<Pawn>(inbound, ReferenceEqualityComparer.Instance);
             List<Pawn> existing = AllExistingPawns(inboundSet);
             var used = new HashSet<int>(existing.Select(pawn => pawn.thingIDNumber));
+            HashSet<int> allOccupiedIds = StargateLoadIdRemapper.CollectOccupiedThingIds(inbound);
 
             foreach (Pawn pawn in inbound)
             {
@@ -85,8 +86,10 @@ namespace BetterRimworlds.Stargate.Saving
 
                 if (used.Contains(oldId))
                 {
-                    int newId = NextFreeId(used);
+                    string previousOwnerId = (pawn as IVerbOwner)?.UniqueVerbOwnerID();
+                    int newId = NextFreeId(used, allOccupiedIds);
                     pawn.thingIDNumber = newId;
+                    StargateLoadIdRemapper.RemapOwnedVerbLoadIds(pawn as IVerbOwner, previousOwnerId);
                     PrependDupe(pawn);
                     remaps[oldId] = newId;
 
@@ -98,11 +101,12 @@ namespace BetterRimworlds.Stargate.Saving
                 }
 
                 used.Add(oldId);
+                allOccupiedIds.Add(oldId);
 
                 // Items are allowed to change ID. If a non-pawn thing in this
                 // save already owns the arriving pawn's numeric ID, move the
                 // item so the numeric index keeps pointing at the pawn.
-                RenumberNonPawnThingAt(oldId, pawn, used);
+                RenumberNonPawnThingsAt(oldId, pawn, allOccupiedIds);
             }
 
             return remaps;
@@ -207,48 +211,56 @@ namespace BetterRimworlds.Stargate.Saving
             }
         }
 
-        private static int NextFreeId(HashSet<int> used)
+        private static int NextFreeId(HashSet<int> usedPawnIds, HashSet<int> allOccupiedIds)
         {
             int newId;
             do
             {
                 newId = Find.UniqueIDsManager.GetNextThingID();
             }
-            while (!used.Add(newId));
+            while (newId < 0 || usedPawnIds.Contains(newId) || !allOccupiedIds.Add(newId));
 
+            usedPawnIds.Add(newId);
             return newId;
         }
 
-        private static void RenumberNonPawnThingAt(int thingId, Pawn arriving, HashSet<int> used)
+        private static void RenumberNonPawnThingsAt(int thingId, Pawn arriving, HashSet<int> allOccupiedIds)
         {
-            if (Find.Maps == null)
-            {
-                return;
-            }
+            IDictionary<string, string> pendingBiocodes = StargateOffworldTravelers.Current?.PendingBiocodes;
 
-            foreach (Map map in Find.Maps)
+            foreach (Thing thing in StargateLoadIdRemapper.EnumerateWorldThings())
             {
-                List<Thing> things = map?.listerThings?.AllThings;
-                if (things == null)
+                if (thing == null || ReferenceEquals(thing, arriving) || thing is Pawn
+                    || thing.thingIDNumber != thingId)
                 {
                     continue;
                 }
 
-                foreach (Thing thing in things)
+                if (!StargateLoadIdRemapper.AssignFreshNonPawnThingId(
+                    thing,
+                    allOccupiedIds,
+                    out string previousUniqueId,
+                    out string newUniqueId,
+                    out int remappedVerbs))
                 {
-                    if (thing == null || thing == arriving || thing is Pawn
-                        || thing.thingIDNumber != thingId)
-                    {
-                        continue;
-                    }
-
-                    int newId = NextFreeId(used);
-                    thing.thingIDNumber = newId;
-                    Log.Warning(
-                        $"[Stargate] ThingID {thingId} was held by item {thing.ToStringSafe()}; "
-                        + $"moved the item to {newId} so the arriving pawn keeps its ThingID.");
-                    return;
+                    continue;
                 }
+
+                if (pendingBiocodes != null
+                    && !string.IsNullOrEmpty(previousUniqueId)
+                    && !string.IsNullOrEmpty(newUniqueId)
+                    && pendingBiocodes.TryGetValue(previousUniqueId, out string ownerLoadId))
+                {
+                    pendingBiocodes.Remove(previousUniqueId);
+                    pendingBiocodes[newUniqueId] = ownerLoadId;
+                }
+
+                string verbNote = remappedVerbs > 0
+                    ? $" (and {remappedVerbs} owned verb loadID(s))"
+                    : string.Empty;
+                Log.Warning(
+                    $"[Stargate] ThingID {thingId} was held by item {thing.ToStringSafe()}; "
+                    + $"moved the item to {thing.thingIDNumber}{verbNote} so the arriving pawn keeps its ThingID.");
             }
         }
     }

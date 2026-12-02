@@ -64,8 +64,9 @@ namespace BetterRimworlds.Stargate
                         // currentThing.Destroy();
                     }
 
-                    // currentThing.thingIDNumber = -1;
-                    // Verse.ThingIDMaker.GiveIDTo(currentThing);
+                    // Imported non-pawn ThingIDs and owned verb loadIDs are already
+                    // remapped in StargateBuffer.receiveIncomingStream() after inbound
+                    // biocodes are restored against their pre-remapping XML IDs.
 
                     // If it's an equippable object, like a gun, reset its verbs or ANY colonist that equips it *will* go insane...
                     // This is actually probably the root cause of Colonist Insanity (holding an out-of-phase item with IDs belonging

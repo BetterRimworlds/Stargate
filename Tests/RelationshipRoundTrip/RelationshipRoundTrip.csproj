@@ -14,6 +14,8 @@
     <Compile Include="../../Source/OffworldTravelerPatches.cs" Link="OffworldTravelerPatches.cs" />
     <Compile Include="../../Source/Services/StargateRelationshipService.cs" Link="StargateRelationshipService.cs" />
     <Compile Include="../../Source/Saving/PawnThingIdClashPolicy.cs" Link="PawnThingIdClashPolicy.cs" />
+    <Compile Include="../../Source/Saving/StargateLoadIdRemapper.cs" Link="StargateLoadIdRemapper.cs" />
+    <Compile Include="../../Source/Saving/StargateHediffLoadIdPatches.cs" Link="StargateHediffLoadIdPatches.cs" />
     <Compile Include="../../Source/Services/StargateBiocodeService.cs" Link="StargateBiocodeService.cs" />
   </ItemGroup>
 </Project>

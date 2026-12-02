@@ -153,10 +153,17 @@ namespace BetterRimworlds.Stargate.Saving
                 Current.ProgramState = previousProgramState;
             }
 
-            // Origin-world hediff loadIDs must not enter the destination world's
-            // UniqueIDsManager sequence. Remap them before rematerialization/save.
+            // Origin-world hediff/gene loadIDs and archived dead-pawn item ThingIDs
+            // must not enter the destination world's UniqueIDsManager space. Inbound
+            // non-pawn ThingIDs are renumbered in StargateBuffer.receiveIncomingStream()
+            // after inbound biocodes are restored against their pre-remapping XML IDs.
             StargateLoadIdRemapper.RemapImportedThingLoadIds(thingsToLoad);
-            StargateLoadIdRemapper.RemapImportedThingLoadIds(deadPawns?.Cast<Thing>().ToList());
+            List<Thing> deadPawnThings = deadPawns?.Cast<Thing>().ToList();
+            StargateLoadIdRemapper.RemapImportedThingLoadIds(deadPawnThings);
+            StargateLoadIdRemapper.RemapImportedNonPawnThingIds(
+                deadPawnThings,
+                extraOccupiedRoots: thingsToLoad
+            );
             StargateDeadPawnArchive.Register(deadPawns);
 
             return new Tuple<int>(originalTimelineTicks);
