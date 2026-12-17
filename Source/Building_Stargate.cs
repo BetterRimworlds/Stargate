@@ -40,6 +40,7 @@ namespace BetterRimworlds.Stargate
 
         protected bool LocalTeleportEvent = false;
         protected bool PoweringUp = false;
+        private bool outgoingBufferBusy;
 
         #region Variables
 
@@ -469,6 +470,11 @@ namespace BetterRimworlds.Stargate
 
         public void StargateDialOut()
         {
+            if (this.outgoingBufferBusy)
+            {
+                return;
+            }
+
             if (!this.fullyCharged)
             {
                 Messages.Message("Insufficient power to establish connection.", MessageTypeDefOf.RejectInput);
@@ -481,7 +487,15 @@ namespace BetterRimworlds.Stargate
                 return;
             }
 
-            this.stargateBuffer.TransmitContents();
+            this.outgoingBufferBusy = true;
+            try
+            {
+                this.stargateBuffer.TransmitContents();
+            }
+            finally
+            {
+                this.outgoingBufferBusy = false;
+            }
 
             // Tell the MapDrawer that here is something thats changed
             #if RIMWORLD15 || RIMWORLD16 || RIMWORLD17
@@ -498,6 +512,74 @@ namespace BetterRimworlds.Stargate
         public bool HasThingsInBuffer()
         {
             return this.stargateBuffer.Count > 0;
+        }
+
+        internal virtual bool SupportsOutgoingBuffer => true;
+
+        internal bool CanEditOutgoingBuffer => this.SupportsOutgoingBuffer && this.Spawned
+            && !this.outgoingBufferBusy && this.HasThingsInBuffer();
+
+        internal bool TryAddToOutgoingBuffer(Thing thing)
+        {
+            if (!this.CanEditOutgoingBuffer || !this.fullyCharged)
+            {
+                return false;
+            }
+
+            return this.RunOutgoingBufferOperation(() =>
+            {
+                if (!this.stargateBuffer.TryAdd(thing, canMergeWithExistingStacks: false))
+                {
+                    return false;
+                }
+
+                if (thing is Pawn)
+                {
+                    Find.ColonistBar?.MarkColonistsDirty();
+                }
+
+                return true;
+            });
+        }
+
+        internal bool TryTakeFromOutgoingBuffer(Thing thing)
+        {
+            if (!this.CanEditOutgoingBuffer || !ReferenceEquals(thing.holdingOwner, this.stargateBuffer))
+            {
+                return false;
+            }
+
+            return this.RunOutgoingBufferOperation(() => this.TakeFromOutgoingBuffer(thing));
+        }
+
+        private bool TakeFromOutgoingBuffer(Thing thing)
+        {
+            if (!this.stargateBuffer.Remove(thing))
+            {
+                return false;
+            }
+
+            this.stargateBuffer.RecalculateStoredMass();
+            if (!this.HasThingsInBuffer())
+            {
+                this.IsRecalling = false;
+                #if RIMWORLD15 || RIMWORLD16 || RIMWORLD17
+                this.Map.mapDrawer.MapMeshDirty(this.Position, MapMeshFlagDefOf.Things, true, false);
+                #else
+                this.Map.mapDrawer.MapMeshDirty(this.Position, MapMeshFlag.Things, true, false);
+                #endif
+                if (this.Map == Find.CurrentMap)
+                {
+                    this.stargateSounds["Stargate Close"].PlayOneShotOnCamera();
+                }
+            }
+
+            if (thing is Pawn)
+            {
+                Find.ColonistBar?.MarkColonistsDirty();
+            }
+
+            return true;
         }
 
         public List<Thing> Teleport()
@@ -559,6 +641,29 @@ namespace BetterRimworlds.Stargate
         }
 
         public virtual bool StargateRecall()
+        {
+            return this.RunOutgoingBufferOperation(this.RecallContents);
+        }
+
+        private bool RunOutgoingBufferOperation(Func<bool> operation)
+        {
+            if (this.outgoingBufferBusy)
+            {
+                return false;
+            }
+
+            this.outgoingBufferBusy = true;
+            try
+            {
+                return operation();
+            }
+            finally
+            {
+                this.outgoingBufferBusy = false;
+            }
+        }
+
+        private bool RecallContents()
         {
             bool hasTransmittedPawns = false;
 

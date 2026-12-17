@@ -7,6 +7,8 @@ namespace BetterRimworlds.Stargate
     [StaticConstructorOnStartup]
     class Building_TransdimensionalStargate : Building_Stargate
     {
+        internal override bool SupportsOutgoingBuffer => false;
+
         /**
          * This is needed because Transdimensional Stargates are powered via the Zero-Point Field.
          */
