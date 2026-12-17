@@ -1,11 +1,11 @@
 #!/bin/bash
 
-# Check if inotifywait is installed
-if [ -z "$(which inotifywait)" ]; then
-    echo "inotifywait not installed."
-    echo "Install the inotify-tools package and try again."
-    exit 1
-fi
+## Check if inotifywait is installed
+#if [ -z "$(which inotifywait)" ]; then
+#    echo "inotifywait not installed."
+#    echo "Install the inotify-tools package and try again."
+#    exit 1
+#fi
 
 # Directory to monitor for changes
 dir="./Source"
@@ -39,6 +39,9 @@ function sync_mod()
     cp -af /rimworld/1.2/Mods/${MOD} /rimworld/1.5/Mods
     cp -af /rimworld/1.2/Mods/${MOD} /rimworld/1.6/Mods
     cp -af /rimworld/1.2/Mods/${MOD} /rimworld/1.6-steam/Mods
+
+    rm -r /rimworld/1.7-steam/Mods/${MOD}
+    cp -af /rimworld/1.6/Mods/${MOD} /rimworld/1.7-steam/Mods
 }
 
 function build() {
@@ -59,21 +62,21 @@ function build() {
 
 build
 
-if [ "$1" == "1" ]; then
-    echo "Done"
-    exit
-fi
+#if [ "$1" == "1" ]; then
+#    echo "Done"
+#    exit
+#fi
 
-# Watch for changes to .cs and XML files in the directory and subdirectories
-inotifywait --recursive --monitor --format "%e %w%f" \
-    --exclude '/\.idea($|/)' \
-    --event modify,move,create,delete "$dir" "$MOD" |
-    while read event fullpath; do
-        if [[ "$fullpath" == "$dir"* && "$fullpath" == *.cs ]]; then
-            echo "Running build for $fullpath"
-            build
-        elif [[ "$fullpath" == "$MOD"* && "$fullpath" == *.xml ]]; then
-            echo "Running sync_mod for $fullpath"
-            sync_mod
-        fi
-    done
+## Watch for changes to .cs and XML files in the directory and subdirectories
+#inotifywait --recursive --monitor --format "%e %w%f" \
+#    --exclude '/\.idea($|/)' \
+#    --event modify,move,create,delete "$dir" "$MOD" |
+#    while read event fullpath; do
+#        if [[ "$fullpath" == "$dir"* && "$fullpath" == *.cs ]]; then
+#            echo "Running build for $fullpath"
+#            build
+#        elif [[ "$fullpath" == "$MOD"* && "$fullpath" == *.xml ]]; then
+#            echo "Running sync_mod for $fullpath"
+#            sync_mod
+#        fi
+#    done

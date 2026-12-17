@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Xml;
+using BetterRimworlds.Stargate.Services;
 using Verse;
 
 namespace BetterRimworlds.Stargate.Saving
@@ -34,6 +36,12 @@ namespace BetterRimworlds.Stargate.Saving
             Scribe_Values.Look<int>(ref currentTimelineTicks, "originalTimelineTicks");
             // Log.Error(relationshipsList.ToString());
             Scribe_Collections.Look<Thing>(ref sortedThingsToSave, "things", LookMode.Deep, (object)null);
+            var deadPawns = StargateDeadPawnArchive.Collect(thingsToSave);
+            if (Scribe.EnterNode("relationships"))
+            {
+                Scribe_Collections.Look(ref deadPawns, "deadPawns", LookMode.Deep);
+                Scribe.ExitNode();
+            }
 
             //Scribe.ExitNode();
 
@@ -76,7 +84,20 @@ namespace BetterRimworlds.Stargate.Saving
          */
         public static Tuple<int> load(ref List<Thing> thingsToLoad, string fileLocation)
         {
+            return load(ref thingsToLoad, fileLocation, out _);
+        }
+
+        /**
+         * @return int The absolute ticks from when the team was first dematerialized.
+         */
+        public static Tuple<int> load(
+            ref List<Thing> thingsToLoad,
+            string fileLocation,
+            out Dictionary<string, string> capturedBiocodes)
+        {
             int originalTimelineTicks = 0;
+            var deadPawns = new List<Pawn>();
+            capturedBiocodes = new Dictionary<string, string>(StringComparer.Ordinal);
             // Mid-colony deep load runs while ProgramState is Playing. On RimWorld 1.4+
             // (Biotech life stages, still present in 1.6), PostLoadInit clears the age
             // cache and RecalculateLifeStageIndex then fires Notify_LifeStageStarted with
@@ -92,6 +113,18 @@ namespace BetterRimworlds.Stargate.Saving
 
                 Log.Message("ScribeINIT, loading from:" + fileLocation);
                 Scribe.loader.InitLoading(fileLocation);
+                // Capture biocoded item -> codedPawn loadIDs before FinalizeLoading()
+                // resolves (and nulls) references to owner pawns outside this batch.
+                capturedBiocodes = StargateBiocodeService.CaptureXmlBiocodes(Scribe.loader.curXmlParent);
+                // Do not even instantiate an archived copy when its exact ThingID
+                // already exists here (including dead/destroyed world records).
+                // Mutate only the loader's in-memory XML, never the buffer file.
+                var existingIds = StargateDeadPawnArchive.ExistingIdentities();
+                var archiveNode = Scribe.loader.curXmlParent.SelectSingleNode("relationships/deadPawns");
+                if (archiveNode != null)
+                    foreach (XmlNode node in archiveNode.ChildNodes.Cast<XmlNode>().ToList())
+                        if (node is XmlElement && !existingIds.Add(node.SelectSingleNode("id")?.InnerText))
+                            archiveNode.RemoveChild(node);
 
                 Log.Message("DeepProfiler.Start()");
                 DeepProfiler.Start("Load non-compressed things");
@@ -100,6 +133,11 @@ namespace BetterRimworlds.Stargate.Saving
 
                 Log.Message("Scribe_Collections.LookList");
                 Scribe_Collections.Look<Thing>(ref thingsToLoad, "things", LookMode.Deep);
+                if (Scribe.EnterNode("relationships"))
+                {
+                    Scribe_Collections.Look(ref deadPawns, "deadPawns", LookMode.Deep);
+                    Scribe.ExitNode();
+                }
 
                 DeepProfiler.End();
 
@@ -115,9 +153,18 @@ namespace BetterRimworlds.Stargate.Saving
                 Current.ProgramState = previousProgramState;
             }
 
-            // Origin-world hediff loadIDs must not enter the destination world's
-            // UniqueIDsManager sequence. Remap them before rematerialization/save.
+            // Origin-world hediff/gene loadIDs and archived dead-pawn item ThingIDs
+            // must not enter the destination world's UniqueIDsManager space. Inbound
+            // non-pawn ThingIDs are renumbered in StargateBuffer.receiveIncomingStream()
+            // after inbound biocodes are restored against their pre-remapping XML IDs.
             StargateLoadIdRemapper.RemapImportedThingLoadIds(thingsToLoad);
+            List<Thing> deadPawnThings = deadPawns?.Cast<Thing>().ToList();
+            StargateLoadIdRemapper.RemapImportedThingLoadIds(deadPawnThings);
+            StargateLoadIdRemapper.RemapImportedNonPawnThingIds(
+                deadPawnThings,
+                extraOccupiedRoots: thingsToLoad
+            );
+            StargateDeadPawnArchive.Register(deadPawns);
 
             return new Tuple<int>(originalTimelineTicks);
         }

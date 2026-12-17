@@ -73,18 +73,14 @@ namespace BetterRimworlds.Stargate
         #endregion
 
 #if !RIMWORLD12
-        /// <summary>
         /// Matter-stream / event-horizon stasis. While true, held pawns report
         /// Suspended and skip health, needs, age, and skill progression.
-        /// </summary>
         public bool IsContentsSuspended => true;
 #endif
 
 #if RIMWORLD16
-        /// <summary>
         /// Prevent RimWorld 1.6's automatic holder-content tick walk from advancing
         /// anything in the buffer (rotting food, apparel wear, hediffs, etc.).
-        /// </summary>
         public bool ShouldTickContents => false;
 #endif
 
@@ -259,7 +255,7 @@ namespace BetterRimworlds.Stargate
                 this.PoweringUp = false;
                 currentCapacitorCharge = requiredCapacitorCharge;
                 this.chargeSpeed = 0;
-                this.updatePowerDrain();
+                this.stargateBuffer.SetRequiredStargatePower();
 
                 bool hasNoPower = this.power.PowerNet == null || !this.power.PowerNet.HasActivePowerSource;
                 bool hasInsufficientPower = this.power.PowerOn == false;
@@ -562,11 +558,6 @@ namespace BetterRimworlds.Stargate
             return this.stargateBuffer.receiveIncomingStream();
         }
 
-        private void cleanseHistoricalRecord(Pawn transmittedPawn)
-        {
-            StargateBuffer.ClearExistingWorldPawn(transmittedPawn);
-        }
-
         public virtual bool StargateRecall()
         {
             bool hasTransmittedPawns = false;
@@ -583,13 +574,20 @@ namespace BetterRimworlds.Stargate
 
             int originalTimelineTicks = recallData.Item1;
             List<Thing> inboundBuffer = recallData.Item2;
-            bool offworldEvent = this.stargateBuffer.isOffworldTeleportEvent();
+
+            // Use the stream receiveMatterStream() actually produced instead of re-deriving
+            // it from Stargate.xml. Contents already sitting in the buffer are recalled
+            // locally; treating them as an offworld stream would run the offworld surgery
+            // and archive an unrelated pending offworld file.
+            bool offworldEvent = !this.LocalTeleportEvent;
 
             // Delegate the per-Thing rematerialization pipeline to StargateRecallOperation.
             // Building_Stargate retains orchestration: sounds, IsRecalling flag, backup file move,
-            // relationship rebuild trigger, map mesh dirty.
+            // map mesh dirty.
             var recallOperation = new StargateRecallOperator(this.Position, this.currentMap, this.stargateBuffer);
             recallOperation.Execute(inboundBuffer, originalTimelineTicks, offworldEvent, out hasTransmittedPawns);
+
+            this.stargateBuffer.RecalculateStoredMass();
 
             // Tell the MapDrawer that here is something that's changed
             #if RIMWORLD15 || RIMWORLD16
@@ -597,12 +595,6 @@ namespace BetterRimworlds.Stargate
             #else
             Find.CurrentMap.mapDrawer.MapMeshDirty(Position, MapMeshFlag.Things, true, false);
             #endif
-
-            if (offworldEvent && hasTransmittedPawns)
-            {
-                // Re-add relationships.
-                this.stargateBuffer.RebuildRelationships();
-            }
 
             if (offworldEvent)
             {
@@ -695,10 +687,18 @@ namespace BetterRimworlds.Stargate
 
         public bool UpdateRequiredPower(float extraPower)
         {
-            //this.requiredCapacitorCharge += extraPower;
-            Log.Warning("===== New Power Req: " + this.power.powerOutputInt + "=====");
-            this.power.powerOutputInt = -1 * extraPower;
+            if (this.power == null)
+            {
+                return true;
+            }
 
+            float clampedPower = Math.Max(0f, extraPower);
+            float newPowerOutput = clampedPower > 0f ? -1f * clampedPower : 0f;
+            if (Math.Abs(this.power.powerOutputInt - newPowerOutput) > 0.001f)
+            {
+                this.power.powerOutputInt = newPowerOutput;
+                Log.Warning("===== New Power Req: " + this.power.powerOutputInt + "=====");
+            }
 
             return true;
         }

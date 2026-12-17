@@ -59,7 +59,42 @@ public static class Patch_Scenario_GetFirstConfigPage
                 "before Page_CreateWorldParams — CreateWorldParams missing from page chain."
             );
         }
+
+#if !RIMWORLD12
+        EnsureTerminalPageAfterIdeoPreset(ref __result);
+#endif
     }
+
+#if !RIMWORLD12
+    // The Stargate scenario intentionally has no ConfigureStartingPawns part,
+    // so with Ideology active Page_ChooseIdeoPreset is the last real page.
+    // Vanilla DoClassic/DoCustomize/DoLoad all do `next.prev = ...` without a
+    // null check, which throws when there is no page after the ideo chooser.
+    // Append a sentinel page that immediately starts the game so the vanilla
+    // page chain remains well-formed.
+    private static void EnsureTerminalPageAfterIdeoPreset(ref Page first)
+    {
+        Page last = first;
+        while (last != null && last.next != null)
+        {
+            last = last.next;
+        }
+
+        if (!(last is Page_ChooseIdeoPreset) || last.nextAct == null)
+        {
+            return;
+        }
+
+        Page_StargateStartGame terminal = new Page_StargateStartGame
+        {
+            prev = last,
+            nextAct = last.nextAct,
+        };
+
+        last.nextAct = null;
+        last.next = terminal;
+    }
+#endif
 
     // Unlinks every page of the given type from the doubly-linked page chain.
     private static void RemovePagesOfType(ref Page first, Type pageType)

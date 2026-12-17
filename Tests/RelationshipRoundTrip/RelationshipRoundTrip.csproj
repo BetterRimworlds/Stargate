@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants>RIMWORLD16</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Source/StargateRelation.cs" Link="StargateRelation.cs" />
+    <Compile Include="../../Source/StargateDeadPawn.cs" Link="StargateDeadPawn.cs" />
+    <Compile Include="../../Source/Services/StargateDeadPawnArchive.cs" Link="StargateDeadPawnArchive.cs" />
+    <Compile Include="../../Source/Services/StargateTravelIdentity.cs" Link="StargateTravelIdentity.cs" />
+    <Compile Include="../../Source/Services/StargateOffworldTravelers.cs" Link="StargateOffworldTravelers.cs" />
+    <Compile Include="../../Source/OffworldTravelerPatches.cs" Link="OffworldTravelerPatches.cs" />
+    <Compile Include="../../Source/Services/StargateRelationshipService.cs" Link="StargateRelationshipService.cs" />
+    <Compile Include="../../Source/Saving/PawnThingIdClashPolicy.cs" Link="PawnThingIdClashPolicy.cs" />
+    <Compile Include="../../Source/Saving/StargateLoadIdRemapper.cs" Link="StargateLoadIdRemapper.cs" />
+    <Compile Include="../../Source/Saving/StargateHediffLoadIdPatches.cs" Link="StargateHediffLoadIdPatches.cs" />
+    <Compile Include="../../Source/Services/StargateBiocodeService.cs" Link="StargateBiocodeService.cs" />
+  </ItemGroup>
+</Project>

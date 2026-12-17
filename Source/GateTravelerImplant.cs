@@ -1,4 +1,5 @@
 // ==== Source/GateTravelerImplant.cs ====
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using RimWorld;
@@ -18,8 +19,8 @@ namespace BetterRimworlds.Stargate
         }
     }
 
-    /// Tracks a pawn's true lived time, suspended time, and relationships
-    /// across Stargate transits and CryoRegenesis de-aging events.
+    /// Tracks a pawn's true lived time and suspended time across Stargate
+    /// transits and CryoRegenesis de-aging events.
     ///
     /// Vanilla biological age is unreliable once CryoRegenesis enters the
     /// picture, so this implant maintains an independent ledger:
@@ -33,7 +34,17 @@ namespace BetterRimworlds.Stargate
     ///   2. Exit from the Stargate buffer   (RecordStargateBufferExit)
     public partial class GateTravelerImplant : Hediff_Implant
     {
+        // ThingID-keyed relationship rows for both sides of every relationship
+        // that touched this pawn at gate-entry time. Names are never used for matching.
         public List<StargateRelation> relationships = new List<StargateRelation>();
+        public List<StargateDeadPawn> deadPawns = new List<StargateDeadPawn>();
+
+        // Stable identity for this physical traveller. It is assigned once,
+        // before the pawn is serialized into Stargate.xml, and travels with the
+        // implant. The destroyed world-pawn record left behind by TransmitContents
+        // carries the same value, so an arriving pawn can prove which stale
+        // record is its own departure copy without relying on mutable names.
+        public string travelerId;
 
         // True lived-time ledger.
         // True once the implant has created its initial lived-time snapshot.
@@ -70,6 +81,9 @@ namespace BetterRimworlds.Stargate
                 LookMode.Deep
             );
 
+            Scribe_Values.Look(ref this.travelerId, "travelerId");
+            Scribe_Collections.Look(ref this.deadPawns, "deadPawns", LookMode.Deep);
+
             Scribe_Values.Look(ref this.aliveYearsInitialized, "aliveYearsInitialized", false);
             Scribe_Values.Look(ref this.consciousAliveTicks, "consciousAliveTicks", 0L);
             Scribe_Values.Look(ref this.trueSuspendedTicks, "trueSuspendedTicks", 0L);
@@ -84,11 +98,57 @@ namespace BetterRimworlds.Stargate
             this.ExposeResearchData();
         }
 
-        public override void PostMake()
+        /// Refreshes live relationships and retains only previously unresolved memory.
+        public void CaptureRelationships()
         {
-            base.PostMake();
+            if (this.pawn?.relations == null)
+            {
+                return;
+            }
 
-            this.RefreshRelationships();
+            Services.StargateTravelIdentity.EnsureTravelerId(this);
+
+            this.relationships = Services.StargateRelationshipService.CaptureDeparture(
+                this.pawn,
+                PawnsFinder.All_AliveOrDead, this.relationships);
+            var lookup = Services.StargateRelationshipService.BuildLookup(new[] { this.pawn });
+            var ids = new HashSet<int>(this.relationships.SelectMany(row =>
+                new[] { row.ownerId, row.otherId }));
+            this.deadPawns ??= new List<StargateDeadPawn>();
+            var seenDead = new HashSet<string>();
+            this.deadPawns.RemoveAll(record => record == null || !ids.Contains(record.NumericId)
+                || !seenDead.Add(record.thingId));
+            foreach (Pawn dead in lookup.Values.Where(p => p != this.pawn && p.Dead && ids.Contains(p.thingIDNumber)))
+            {
+                if (!this.deadPawns.Any(record => record.thingId == dead.ThingID))
+                    this.deadPawns.Add(new StargateDeadPawn
+                    { thingId = dead.ThingID, fullName = dead.Name?.ToStringFull });
+            }
+        }
+
+        /// Adds any locally resolvable live relation that is not yet in the
+        /// snapshot. Used on arrival before restoring, so nothing local is lost.
+        public void MergeLiveRelationships()
+        {
+            if (this.pawn?.relations == null)
+            {
+                return;
+            }
+
+            List<StargateRelation> live = Services.StargateRelationshipService.Capture(
+                this.pawn,
+                PawnsFinder.All_AliveOrDead);
+
+            this.relationships ??= new List<StargateRelation>();
+            Services.StargateRelationshipService.MergeInto(this.relationships, live);
+            Services.StargateRelationshipService.Deduplicate(this.relationships);
+        }
+
+        /// Re-adds every snapshot row whose two endpoints exist in this save.
+        /// Rows pointing at absent pawns are retained for a future world.
+        public int RestoreRelationships(IReadOnlyDictionary<int, Pawn> lookup)
+        {
+            return Services.StargateRelationshipService.RestoreAll(this.pawn, lookup);
         }
 
         public void RecordStargateBufferEntry()
@@ -275,42 +335,6 @@ namespace BetterRimworlds.Stargate
         {
             this.lastKnownBiologicalAgeTicks = currentBiologicalTicks;
             this.lastKnownChronologicalAgeTicks = currentChronologicalTicks;
-        }
-
-        private void RefreshRelationships()
-        {
-            if (this.pawn?.relations?.DirectRelations == null)
-            {
-                return;
-            }
-
-            foreach (DirectPawnRelation rel in this.pawn.relations.DirectRelations)
-            {
-                Pawn otherPawn = rel.otherPawn;
-
-                if (otherPawn == null)
-                {
-                    continue;
-                }
-
-                string relationshipName = rel.def.defName;
-
-                bool alreadyStored = this.relationships.Any(existing =>
-                    existing.pawnID == otherPawn.thingIDNumber &&
-                    existing.relationship == relationshipName
-                );
-
-                if (alreadyStored)
-                {
-                    continue;
-                }
-
-                this.relationships.Add(new StargateRelation(
-                    otherPawn,
-                    relationshipName,
-                    rel
-                ));
-            }
         }
     }
 }
