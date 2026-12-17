@@ -129,7 +129,7 @@ internal static class LuminescentWallPower
 
         map.mapDrawer.MapMeshDirty(
             wall.Position,
-#if RIMWORLD15 || RIMWORLD16
+#if RIMWORLD15 || RIMWORLD16 || RIMWORLD17
             MapMeshFlagDefOf.PowerGrid,
 #else
             MapMeshFlag.PowerGrid,

@@ -1,4 +1,4 @@
-#if RIMWORLD15 || RIMWORLD16
+#if RIMWORLD15 || RIMWORLD16 || RIMWORLD17
 using HarmonyLib;
 using RimWorld;
 using UnityEngine;

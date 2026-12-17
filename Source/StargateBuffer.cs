@@ -55,7 +55,7 @@ namespace BetterRimworlds.Stargate
         /// held in the buffer. In 1.6+, ThingOwner can refuse to tick contents.
         private void EnableEventHorizonStasis()
         {
-#if RIMWORLD16
+#if RIMWORLD16 || RIMWORLD17
             this.dontTickContents = true;
 #endif
         }
@@ -240,7 +240,7 @@ namespace BetterRimworlds.Stargate
             Find.ColonistBar.MarkColonistsDirty();
 
             // Tell the MapDrawer that here is something that's changed.
-            #if RIMWORLD15 || RIMWORLD16
+            #if RIMWORLD15 || RIMWORLD16 || RIMWORLD17
             Find.CurrentMap.mapDrawer.MapMeshDirty(Position, MapMeshFlagDefOf.Things, true, false);
             #else
             Find.CurrentMap.mapDrawer.MapMeshDirty(Position, MapMeshFlag.Things, true, false);

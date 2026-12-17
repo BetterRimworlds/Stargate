@@ -62,7 +62,7 @@ public static class GateTravelerResearchPatches
             return;
         }
 
-        #if RIMWORLD15 || RIMWORLD16
+        #if RIMWORLD15 || RIMWORLD16 || RIMWORLD17
         ResearchProjectDef currentProject = Find.ResearchManager.GetProject();
         #else
         ResearchProjectDef currentProject = Find.ResearchManager.currentProj;

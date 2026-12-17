@@ -39,7 +39,7 @@ namespace BetterRimworlds.Stargate.Services
         private static Faction ResolveFaction(Pawn pawn)
         {
             FactionDef origin = pawn.Faction != null ? pawn.Faction.def : null;
-#if !RIMWORLD16
+#if !RIMWORLD16 && !RIMWORLD17
             if (origin == null && pawn.kindDef != null)
                 origin = pawn.kindDef.defaultFactionType;
 #endif
@@ -47,7 +47,7 @@ namespace BetterRimworlds.Stargate.Services
             string targetName = Classify(originName);
             if (targetName == null && pawn.kindDef != null)
             {
-#if !RIMWORLD16
+#if !RIMWORLD16 && !RIMWORLD17
                 targetName = Classify(pawn.kindDef.defaultFactionType != null
                     ? pawn.kindDef.defaultFactionType.defName : string.Empty);
 #endif

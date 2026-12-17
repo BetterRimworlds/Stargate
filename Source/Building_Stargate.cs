@@ -20,7 +20,7 @@ namespace BetterRimworlds.Stargate
     //   - IThingHolderTickable     → refuse to tick buffer contents at all (1.6+)
     //   - StargateBuffer.dontTickContents (1.6+) as a third belt
     [StaticConstructorOnStartup]
-#if RIMWORLD16
+#if RIMWORLD16 || RIMWORLD17
     class Building_Stargate : Building_Storage, IThingHolder, ISuspendableThingHolder, IThingHolderTickable
 #elif !RIMWORLD12
     class Building_Stargate : Building_Storage, IThingHolder, ISuspendableThingHolder
@@ -78,7 +78,7 @@ namespace BetterRimworlds.Stargate
         public bool IsContentsSuspended => true;
 #endif
 
-#if RIMWORLD16
+#if RIMWORLD16 || RIMWORLD17
         /// Prevent RimWorld 1.6's automatic holder-content tick walk from advancing
         /// anything in the buffer (rotting food, apparel wear, hediffs, etc.).
         public bool ShouldTickContents => false;
@@ -272,7 +272,7 @@ namespace BetterRimworlds.Stargate
                     // }
 
                     // Ignore power requirements during a solar flare.
-                    #if RIMWORLD15 || RIMWORLD16
+                    #if RIMWORLD15 || RIMWORLD16 || RIMWORLD17
                     // Solar flares do not exist in Rimworld v1.5.
                     var solarFlareDef = DefDatabase<GameConditionDef>.GetNamed("SolarFlare");
                     bool isSolarFlare = this.currentMap.gameConditionManager.ConditionIsActive(solarFlareDef);
@@ -410,7 +410,7 @@ namespace BetterRimworlds.Stargate
                 this.stargateBuffer.TryAdd(foundThing);
 
                 // Tell the MapDrawer that here is something thats changed
-                #if RIMWORLD15 || RIMWORLD16
+                #if RIMWORLD15 || RIMWORLD16 || RIMWORLD17
                 Find.CurrentMap.mapDrawer.MapMeshDirty(Position, MapMeshFlagDefOf.Things, true, false);
                 #else
                 Find.CurrentMap.mapDrawer.MapMeshDirty(Position, MapMeshFlag.Things, true, false);
@@ -459,7 +459,7 @@ namespace BetterRimworlds.Stargate
                 }
 
                 // Tell the MapDrawer that here is something thats changed
-                #if RIMWORLD15 || RIMWORLD16
+                #if RIMWORLD15 || RIMWORLD16 || RIMWORLD17
                 Find.CurrentMap.mapDrawer.MapMeshDirty(Position, MapMeshFlagDefOf.Things, true, false);
                 #else
                 Find.CurrentMap.mapDrawer.MapMeshDirty(Position, MapMeshFlag.Things, true, false);
@@ -484,7 +484,7 @@ namespace BetterRimworlds.Stargate
             this.stargateBuffer.TransmitContents();
 
             // Tell the MapDrawer that here is something thats changed
-            #if RIMWORLD15 || RIMWORLD16
+            #if RIMWORLD15 || RIMWORLD16 || RIMWORLD17
             Find.CurrentMap.mapDrawer.MapMeshDirty(Position, MapMeshFlagDefOf.Things, true, false);
             #else
             Find.CurrentMap.mapDrawer.MapMeshDirty(Position, MapMeshFlag.Things, true, false);
@@ -507,7 +507,7 @@ namespace BetterRimworlds.Stargate
             this.stargateBuffer.Empty();
 
             // Tell the MapDrawer that here is something that's changed.
-            #if RIMWORLD15 || RIMWORLD16
+            #if RIMWORLD15 || RIMWORLD16 || RIMWORLD17
             Find.CurrentMap.mapDrawer.MapMeshDirty(Position, MapMeshFlagDefOf.Things, true, false);
             #else
             Find.CurrentMap.mapDrawer.MapMeshDirty(Position, MapMeshFlag.Things, true, false);
@@ -590,7 +590,7 @@ namespace BetterRimworlds.Stargate
             this.stargateBuffer.RecalculateStoredMass();
 
             // Tell the MapDrawer that here is something that's changed
-            #if RIMWORLD15 || RIMWORLD16
+            #if RIMWORLD15 || RIMWORLD16 || RIMWORLD17
             Find.CurrentMap.mapDrawer.MapMeshDirty(Position, MapMeshFlagDefOf.Things, true, false);
             #else
             Find.CurrentMap.mapDrawer.MapMeshDirty(Position, MapMeshFlag.Things, true, false);

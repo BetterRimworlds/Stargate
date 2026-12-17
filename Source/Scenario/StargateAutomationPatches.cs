@@ -353,7 +353,7 @@ internal static class StargateDestinationSelector
 
     private static Tile GetTile(int tileId)
     {
-#if RIMWORLD16
+#if RIMWORLD16 || RIMWORLD17
         return Find.WorldGrid[tileId];
 #else
         return Find.WorldGrid.tiles[tileId];

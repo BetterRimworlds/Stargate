@@ -109,7 +109,7 @@ internal partial class ScenPart_StargateFacility
 
     private Tile GetTile(int tileId)
     {
-#if RIMWORLD16
+#if RIMWORLD16 || RIMWORLD17
         return Find.WorldGrid[tileId];
 #else
         return Find.WorldGrid.tiles[tileId];
@@ -130,7 +130,7 @@ internal partial class ScenPart_StargateFacility
         // unused in vanilla 1.2.
         if (tile.hilliness == Hilliness.Impassable) return "Impassable";
 
-#if RIMWORLD16
+#if RIMWORLD16 || RIMWORLD17
         if (tile.PrimaryBiome != null) return tile.PrimaryBiome.defName;
 #else
         if (tile.biome != null) return tile.biome.defName;

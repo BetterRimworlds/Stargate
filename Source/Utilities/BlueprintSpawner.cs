@@ -295,7 +295,7 @@ public class BlueprintSpawner
         Zone_Stockpile zone = new Zone_Stockpile(StorageSettingsPreset.DefaultStockpile, map.zoneManager);
         map.zoneManager.RegisterZone(zone);
 
-#if RIMWORLD16
+#if RIMWORLD16 || RIMWORLD17
         zone.Hidden = true;
 #else
         zone.hidden = true;

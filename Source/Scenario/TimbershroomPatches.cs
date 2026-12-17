@@ -1,5 +1,5 @@
 // ==== Source/Scenario/TimbershroomPatches.cs ====
-#if RIMWORLD16
+#if RIMWORLD16 || RIMWORLD17
 using HarmonyLib;
 using RimWorld;
 using Verse;

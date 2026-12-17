@@ -71,7 +71,7 @@ internal static class WeatherDeciderPatch
             return false;
         }
 
-#if RIMWORLD16
+#if RIMWORLD16 || RIMWORLD17
         return Find.WorldGrid[map.Tile].WaterCovered;
 #else
         return Find.WorldGrid.tiles[map.Tile].WaterCovered;

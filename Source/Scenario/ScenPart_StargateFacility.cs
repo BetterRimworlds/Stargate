@@ -98,7 +98,7 @@ internal partial class ScenPart_StargateFacility : ScenPart
             map.mapDrawer.RegenerateEverythingNow();
 
             // Step 1: re-fog the entire map.
-#if RIMWORLD15 || RIMWORLD16
+#if RIMWORLD15 || RIMWORLD16 || RIMWORLD17
             map.fogGrid.Refog(new CellRect(0, 0, map.Size.x, map.Size.z));
 #else
             bool[] fog = map.fogGrid.fogGrid;
@@ -118,7 +118,7 @@ internal partial class ScenPart_StargateFacility : ScenPart
             }
 
             // Step 3: final redraw to flush any deferred dirty flags.
-#if RIMWORLD15 || RIMWORLD16
+#if RIMWORLD15 || RIMWORLD16 || RIMWORLD17
             map.mapDrawer.WholeMapChanged(MapMeshFlagDefOf.FogOfWar);
             map.mapDrawer.WholeMapChanged(MapMeshFlagDefOf.Things);
 #else
