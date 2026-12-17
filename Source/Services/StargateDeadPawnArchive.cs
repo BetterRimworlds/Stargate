@@ -17,9 +17,9 @@ namespace BetterRimworlds.Stargate.Services
 
         internal static List<Pawn> Collect(IEnumerable<Thing> travelers)
         {
-            var things = travelers.ToList();
-            var travelingIds = new HashSet<string>(things.OfType<Pawn>().Select(p => p.ThingID));
-            var requested = new HashSet<string>(things.OfType<Pawn>()
+            var pawns = EnumerateTravelingPawns(travelers).ToList();
+            var travelingIds = new HashSet<string>(pawns.Select(p => p.ThingID));
+            var requested = new HashSet<string>(pawns
                 .SelectMany(p => p.health?.hediffSet?.hediffs.OfType<GateTravelerImplant>()
                     ?? Enumerable.Empty<GateTravelerImplant>())
                 .SelectMany(i => i.deadPawns ?? new List<StargateDeadPawn>())
@@ -27,6 +27,21 @@ namespace BetterRimworlds.Stargate.Services
             return StargateRelationshipService.BuildLookup().Values
                 .Where(p => p.Dead && requested.Contains(p.ThingID) && !travelingIds.Contains(p.ThingID))
                 .GroupBy(p => p.ThingID).Select(group => group.First()).ToList();
+        }
+
+        private static IEnumerable<Pawn> EnumerateTravelingPawns(IEnumerable<Thing> things)
+        {
+            if (things == null)
+                yield break;
+
+            var visited = new HashSet<Pawn>();
+            foreach (Pawn root in things.OfType<Pawn>())
+            {
+                for (Pawn pawn = root; pawn != null && visited.Add(pawn); pawn = pawn.carryTracker?.CarriedThing as Pawn)
+                {
+                    yield return pawn;
+                }
+            }
         }
 
         internal static void Register(IEnumerable<Pawn> archive)

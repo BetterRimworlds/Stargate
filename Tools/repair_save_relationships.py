@@ -159,10 +159,29 @@ def _live(node):
     return any(a.name in ('maps', 'map', 'worldPawns', 'pawnsAlive', 'caravan', 'caravans', 'pawns') for a in ancestors)
 
 
-def _rows(container, snapshot=False):
+def _pawn_number(pawn):
+    if not pawn:
+        return ''
+    ident = _value(pawn, 'id')
+    number = _numeric(ident, _value(pawn, 'def'))
+    return number if number is not None else ident
+
+
+def _snapshot_owner(row, fallback):
+    raw_owner = _value(row, 'owner')
+    if not raw_owner:
+        return fallback
+    try:
+        return fallback if int(raw_owner) < 0 else raw_owner
+    except ValueError:
+        return raw_owner
+
+
+def _rows(container, snapshot=False, default_owner=None):
     if not container:
         return []
     relation, target = ('relationship', 'pawn') if snapshot else ('def', 'otherPawn')
+    fallback = _pawn_number(_owner(container)) if snapshot and default_owner is None else default_owner
     result = []
     for row in container.children:
         if row.name == 'li' and _child(row, relation) is not None and _child(row, target) is not None:
@@ -170,14 +189,20 @@ def _rows(container, snapshot=False):
                 ticks = int(_value(row, 'startTicks') or 0)
             except ValueError:
                 ticks = 0
-            result.append((row, _value(row, relation), _value(row, target), ticks))
+            row_owner = _snapshot_owner(row, fallback) if snapshot else None
+            result.append((row, row_owner, _value(row, relation), _value(row, target), ticks))
     return result
 
 
 def _keys(pawn, mapping, numeric, snapshot=False):
     containers = [_child(i, 'relationships') for i in _implants(pawn)] if snapshot else [_at(pawn, 'social', 'directRelations')]
     transform = numeric if snapshot else {'Thing_' + a: 'Thing_' + b for a, b in mapping.items()}
-    return {(rel, transform.get(target, target)) for c in containers for _, rel, target, _ in _rows(c, snapshot)}
+    own_number = _pawn_number(pawn) if snapshot else None
+    return {
+        (transform.get(row_owner, row_owner) if snapshot else None, rel, transform.get(target, target))
+        for c in containers
+        for _, row_owner, rel, target, _ in _rows(c, snapshot, own_number)
+    }
 
 
 def _sha_bytes(raw):
@@ -217,7 +242,7 @@ def _inventory(nodes):
         owner = _owner(container)
         if owner is None:
             continue
-        for row, relation, target, _ in _rows(container, snapshot):
+        for row, _, relation, target, _ in _rows(container, snapshot):
             metadata = ', '.join(f'{n.name}={n.text}' for n in row.children
                                  if n.name not in ('def', 'otherPawn', 'relationship', 'pawn'))
             kind = 'implant' if snapshot else 'social'
@@ -271,16 +296,20 @@ def _analyze(raw, validate=True):
             if _value(owner, 'id') in mapping:
                 continue
             own_id = _value(owner, 'id')
-            for _, _, target, _ in _rows(_at(owner, 'social', 'directRelations')):
+            for _, _, _, target, _ in _rows(_at(owner, 'social', 'directRelations')):
                 if target in tokenmap and tokenmap[target] == 'Thing_' + own_id:
                     rejected[target[len('Thing_'):]] = f'self-link conflict on {own_id}'
+            own_number = _pawn_number(owner)
             for implant in _implants(owner):
-                own_number = _numeric(own_id, _value(owner, 'def'))
-                for _, _, target, _ in _rows(_child(implant, 'relationships'), True):
-                    if target in numeric and numeric[target] == own_number:
-                        for old in mapping:
-                            if _numeric(old, _value(by_id[old], 'def')) == target:
-                                rejected[old] = f'implant self-link conflict on {own_id}'
+                for _, row_owner, _, target, _ in _rows(_child(implant, 'relationships'), True, own_number):
+                    canon_owner = numeric.get(row_owner, row_owner)
+                    canon_target = numeric.get(target, target)
+                    if canon_owner and row_owner != target and canon_owner == canon_target:
+                        for endpoint in (row_owner, target):
+                            if endpoint in numeric:
+                                for old in mapping:
+                                    if _numeric(old, _value(by_id[old], 'def')) == endpoint:
+                                        rejected[old] = f'implant self-link conflict on {own_id}'
         if not rejected:
             break
         for old, reason in rejected.items():
@@ -299,14 +328,24 @@ def _analyze(raw, validate=True):
             continue
         transform = numeric if snapshot else tokenmap
         groups = defaultdict(list)
-        for row, relation, target, ticks in _rows(container, snapshot):
-            groups[(relation, transform.get(target, target))].append((row, target, ticks))
-        for (_, canonical), rows in groups.items():
+        for row, row_owner, relation, target, ticks in _rows(container, snapshot):
+            canon_owner = transform.get(row_owner, row_owner) if snapshot else None
+            canon_target = transform.get(target, target)
+            groups[(canon_owner, relation, canon_target)].append((row, row_owner, target, ticks))
+        for (canon_owner, _, canon_target), rows in groups.items():
             if len(rows) < 2:
                 continue
             # Only a target of this repair gets canonical-row priority.
-            keep = max(rows, key=lambda row: (row[1] == canonical and canonical in transform.values(), row[2], -row[0].start))
-            for row, _, _ in rows:
+            keep = max(
+                rows,
+                key=lambda row: (
+                    int(snapshot and row[1] == canon_owner and canon_owner in transform.values())
+                    + int(row[2] == canon_target and canon_target in transform.values()),
+                    row[3],
+                    -row[0].start,
+                ),
+            )
+            for row, _, _, _ in rows:
                 if row is not keep[0]:
                     removals.append((row.start, row.end, 'snapshot' if snapshot else 'social'))
     removals.sort()
@@ -323,7 +362,7 @@ def _analyze(raw, validate=True):
         if node.children or node.empty or not node.text or any(a <= node.start < b for a, b, _ in removals):
             continue
         replacement = tokenmap.get(node.text)
-        if replacement is None and node.name == 'pawn' and node.parent and node.parent.name == 'li' and node.parent.parent and _snapshot_container(node.parent.parent):
+        if replacement is None and node.name in ('pawn', 'owner') and node.parent and node.parent.name == 'li' and node.parent.parent and _snapshot_container(node.parent.parent):
             replacement = numeric.get(node.text)
         if replacement is not None:
             content = raw[node.open_end:node.text_end]
@@ -349,7 +388,7 @@ def _analyze(raw, validate=True):
     for node in after_nodes:
         if node.text in tokenmap:
             raise ValueError('removed ghost reference remains')
-        if node.name == 'pawn' and node.parent and node.parent.parent and _snapshot_container(node.parent.parent) and node.text in numeric:
+        if node.name in ('pawn', 'owner') and node.parent and node.parent.name == 'li' and node.parent.parent and _snapshot_container(node.parent.parent) and node.text in numeric:
             raise ValueError('removed ghost numeric snapshot remains')
     for ident, pawn in by_id.items():
         if ident in mapping:

@@ -177,6 +177,17 @@ internal static class OffworldLifecycleTests
         Check(Rejected(() => { StargateOffworldTravelers.ValidateInboundDocument(xml); loads++; }) && loads == 0,
             "XML duplicate-GUID preflight rejects before deserialization/acceptance side effects");
 
+        const string carriedPawn = "<li><healthTracker><hediffSet><hediffs><li><travelerId>retained</travelerId>"
+            + "</li></hediffs></hediffSet></healthTracker></li>";
+        string carrier = "<li><carryTracker><innerContainer><innerList>" + carriedPawn
+            + "</innerList></innerContainer></carryTracker></li>";
+        xml.LoadXml("<Stargate><things>" + carrier + "</things></Stargate>");
+        Check(!Rejected(() => StargateOffworldTravelers.ValidateInboundDocument(xml)),
+            "XML preflight accepts an offworld traveler returning in a carrier's arms");
+        xml.LoadXml("<Stargate><things>" + carrier + carriedPawn + "</things></Stargate>");
+        Check(Rejected(() => StargateOffworldTravelers.ValidateInboundDocument(xml)),
+            "XML preflight rejects a traveler included both as carried and standalone cargo");
+
         int saves = 0;
         Pawn invalid = Traveler(9300, "retained");
         Check(Rejected(() => StargateOffworldTravelers.Current.PublishDeparture(new[] { invalid }, () => saves++))

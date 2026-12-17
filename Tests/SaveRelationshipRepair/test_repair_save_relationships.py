@@ -19,8 +19,10 @@ def social(target, relation='Friend', ticks=1):
     return f'<li><def>{relation}</def><otherPawn>Thing_{target}</otherPawn><startTicks>{ticks}</startTicks></li>'
 
 
-def snapshot(target, relation='Friend', metadata='old'):
-    return f'<li><relationship>{relation}</relationship><pawn>{target}</pawn><label>{metadata}</label></li>'
+def snapshot(target, relation='Friend', metadata='old', owner=None, ticks=None):
+    owner_xml = f'<owner>{owner}</owner>' if owner is not None else ''
+    ticks_xml = f'<startTicks>{ticks}</startTicks>' if ticks is not None else ''
+    return f'<li>{owner_xml}<relationship>{relation}</relationship><pawn>{target}</pawn>{ticks_xml}<label>{metadata}</label></li>'
 
 
 def pawn(ident, name='Renamed', birth='100', child='Child18', adult='Farmer8', gender='',
@@ -138,6 +140,62 @@ class SaveRelationshipRepairTests(unittest.TestCase):
         self.assertIn(b'<startTicks>2</startTicks>', candidate)
         self.assertIn(b'<label>canonical</label>', candidate)
         self.assertNotIn(b'stale', candidate)
+
+    def test_directed_snapshot_owners_are_preserved_and_rewritten(self):
+        # Distinct children pointing Parent -> parent (9) on parent's implant must not be deduplicated.
+        snaps = snapshot('9', 'Parent', 'child3', owner='3') + snapshot('9', 'Parent', 'child4', owner='4')
+        raw = save(maps=pawn('Human9', birth='900', snapshots=snaps))
+        candidate, info = repair.analyze(raw)
+        self.assertEqual(candidate, raw)
+        self.assertEqual(info['snapshot_rows_removed'], 0)
+
+        # Ghost with an extra directed owner snapshot prevents merging into a live pawn missing it.
+        ghost_snaps = snapshot('1', 'Parent', owner='3') + snapshot('1', 'Parent', owner='4')
+        live_snaps = snapshot('2', 'Parent', owner='3')
+        blocked = save(pawn('Human1', snapshots=ghost_snaps), pawn('Human2', snapshots=live_snaps))
+        candidate, info = repair.analyze(blocked)
+        self.assertEqual(candidate, blocked)
+        self.assertEqual(info['mappings'], {})
+
+        # When live pawn has both directed rows, merge succeeds and rewrites ghost <owner> on other implants.
+        live_complete = live_snaps + snapshot('2', 'Parent', owner='4')
+        parent_snaps = (snapshot('9', 'Parent', 'ghost_child', owner='1', ticks=999) +
+                        snapshot('9', 'Parent', 'live_child', owner='2', ticks=2) +
+                        snapshot('9', 'Parent', 'other_child', owner='3') +
+                        snapshot('9', 'Friend', 'rewritten_owner', owner='1'))
+        merged_raw = save(pawn('Human1', snapshots=ghost_snaps),
+                          pawn('Human2', snapshots=live_complete),
+                          maps=pawn('Human9', birth='900', snapshots=parent_snaps))
+        candidate, info = repair.analyze(merged_raw)
+        self.assertEqual(info['mappings'], {'Human1': 'Human2'})
+        self.assertEqual(info['snapshot_rows_removed'], 1)
+        self.assertEqual(info['reference_replacements'], 1)
+        self.assertIn(b'<label>live_child</label>', candidate)
+        self.assertNotIn(b'<label>ghost_child</label>', candidate)
+        self.assertIn(b'<owner>3</owner><relationship>Parent</relationship><pawn>9</pawn>', candidate)
+        self.assertIn(b'<owner>2</owner><relationship>Friend</relationship><pawn>9</pawn><label>rewritten_owner</label>', candidate)
+        self.assertEqual(repair.analyze(candidate)[0], candidate)
+
+    def test_directed_snapshot_self_link_and_legacy_owner_equivalence(self):
+        # A reverse-direction row (owner=3 -> pawn=1) on Human2's implant is NOT a self-link when Human1 -> Human2.
+        raw = save(pawn('Human1'), pawn('Human2', snapshots=snapshot('1', 'Parent', owner='3')))
+        candidate, info = repair.analyze(raw)
+        self.assertEqual(info['mappings'], {'Human1': 'Human2'})
+        self.assertIn(b'<owner>3</owner><relationship>Parent</relationship><pawn>2</pawn>', candidate)
+
+        # A row (owner=1 -> pawn=2) becomes a self-link (2 -> 2) and must reject the mapping.
+        self_link = save(pawn('Human1'), pawn('Human2'),
+                         maps=pawn('Human9', birth='900', snapshots=snapshot('2', 'Friend', owner='1')))
+        self.assertEqual(repair.analyze(self_link)[1]['mappings'], {})
+
+        # Legacy omitted/-1 owner matches explicit implant owner across ghost and live pawns,
+        # and <owner>-1</owner> on surviving implants is preserved verbatim.
+        legacy_raw = save(pawn('Human1', snapshots=snapshot('9', 'Parent', owner='-1')),
+                          pawn('Human2', snapshots=snapshot('9', 'Parent', owner='2')),
+                          maps=pawn('Human9', birth='900', snapshots=snapshot('1', 'Parent', owner='-1')))
+        candidate, info = repair.analyze(legacy_raw)
+        self.assertEqual(info['mappings'], {'Human1': 'Human2'})
+        self.assertIn(b'<owner>-1</owner><relationship>Parent</relationship><pawn>2</pawn>', candidate)
 
     def test_byte_spans_comments_cdata_entities_bom_crlf_and_empty_elements(self):
         untouched = '<empty attr="a > b"/><!-- <li> -->\r\n<text><![CDATA[é < >]]></text><empty2/>'

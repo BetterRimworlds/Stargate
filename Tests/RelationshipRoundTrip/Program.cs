@@ -309,6 +309,25 @@ static (Pawn Gage, Pawn OldTiberius, Pawn NewTiberius, GateTravelerImplant NewIm
     StargateRelationshipService.RestoreAll(traveler, StargateRelationshipService.BuildLookup());
     Check(CountRows(traveler, Definitions.Parent, archivedCopy) == 1,
         "missing destination dead endpoint restores using registered archive");
+
+    // Dead archive also collects dead relatives referenced solely by carried travelers.
+    Pawn carrier = MakePawn(804, "Carrier", "Carrier", "Team");
+    AddImplant(carrier, "carrier-archive-test");
+    Pawn carried = MakePawn(805, "Carried", "Carried", "Family");
+    Pawn carriedDeadRelative = MakePawn(806, "Grandparent", "Grandparent", "Family");
+    carriedDeadRelative.Dead = true;
+    var carriedImplant = AddImplant(carried, "carried-archive-test");
+    carriedImplant.deadPawns.Add(new StargateDeadPawn
+    {
+        thingId = carriedDeadRelative.ThingID,
+        fullName = carriedDeadRelative.Name.ToStringFull
+    });
+    carriedImplant.relationships.Add(new StargateRelation(805, 806, "Parent") { startTicks = 654321 });
+    carrier.carryTracker = new Pawn_CarryTracker { CarriedThing = carried };
+    ResetWorld(carrier, carried);
+    Find.WorldPawns.Add(carriedDeadRelative);
+    Check(StargateDeadPawnArchive.Collect(new Thing[] { carrier }).Single() == carriedDeadRelative,
+        "archive collects dead relatives referenced solely by carried travelers");
 }
 // Missing living endpoints survive repeated departures; once resolved, a
 // relationship deliberately removed during play is not revived from memory.

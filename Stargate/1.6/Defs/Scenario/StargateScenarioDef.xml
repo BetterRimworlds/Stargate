@@ -5,7 +5,6 @@
         <label>Daily Stargate Outpost</label>
         <description>You start in an ancient facility containing a functional Stargate...</description>
         <scenario>
-            <summary>Start with a pre-built Stargate facility.</summary>
             <playerFaction>
                 <def>PlayerFaction</def>
                 <factionDef>PlayerColony</factionDef>

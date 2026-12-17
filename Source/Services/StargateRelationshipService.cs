@@ -333,13 +333,6 @@ namespace BetterRimworlds.Stargate.Services
             }
         }
 
-        /// <summary>
-        /// Repoints every in-memory relation that referenced <paramref name="oldPawn"/>
-        /// at <paramref name="newPawn"/>. Used when a destroyed/dead world-pawn
-        /// record is replaced by the arriving traveler. Duplicate rows are
-        /// collapsed and missing reflexive halves are recreated, because moving
-        /// a row in place can otherwise leave two rows to the live pawn.
-        /// </summary>
         internal static void ReplaceCounterpart(Pawn oldPawn, Pawn newPawn, IEnumerable<Pawn> extra = null)
         {
             if (oldPawn == null || newPawn == null || ReferenceEquals(oldPawn, newPawn))
@@ -513,12 +506,6 @@ namespace BetterRimworlds.Stargate.Services
             NotifyAll(all);
         }
 
-        /// <summary>
-        /// Removes exact duplicate direct rows (same def and same counterpart
-        /// object). This is safe for existing saves: distinct Parent targets and
-        /// distinct romance partners are different counterpart objects and are
-        /// preserved.
-        /// </summary>
         internal static void RepairAllDirectRelations()
         {
             List<Pawn> all = AllPawns();
@@ -527,14 +514,6 @@ namespace BetterRimworlds.Stargate.Services
             NotifyAll(all);
         }
 
-        /// <summary>
-        /// One-way migration for records split by older builds that used a
-        /// different ThingID for the same traveller. A destroyed world-pawn
-        /// record is merged into the single live pawn with a matching persistent
-        /// identity, or an unambiguous complete birth/backstory/race/kind/gender
-        /// fingerprint. Repeated copies require persistent identity; drifted
-        /// fingerprints and ambiguous clones are reported and left alone.
-        /// </summary>
         internal static int MigrateLegacySplitRecords()
         {
             List<Pawn> all = AllPawns();

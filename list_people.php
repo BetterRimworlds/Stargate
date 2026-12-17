@@ -18,6 +18,95 @@ function usage(int $exitCode = 0): void
     exit($exitCode);
 }
 
+function directChildElement(DOMElement $parent, string $tagName): ?DOMElement
+{
+    foreach ($parent->childNodes as $child) {
+        if ($child instanceof DOMElement && $child->tagName === $tagName) {
+            return $child;
+        }
+    }
+
+    return null;
+}
+
+function directChildText(DOMElement $parent, string $tagName): ?string
+{
+    $child = directChildElement($parent, $tagName);
+    if ($child === null) {
+        return null;
+    }
+
+    if (strcasecmp($child->getAttribute('IsNull'), 'True') === 0) {
+        return null;
+    }
+
+    return $child->textContent;
+}
+
+/**
+ * @return array{
+ *   first: string,
+ *   nick: string,
+ *   last: string,
+ *   kind: ?string,
+ *   gender: ?string,
+ *   childhood: ?string,
+ *   adulthood: ?string,
+ *   age_years: ?float,
+ *   faction: ?string
+ * }
+ */
+function parsePawnElement(DOMElement $pawn): array
+{
+    $first = '?';
+    $nick = '?';
+    $last = '?';
+    $nameEl = directChildElement($pawn, 'name');
+    if ($nameEl !== null && $nameEl->getAttribute('Class') === 'NameTriple') {
+        $firstVal = directChildText($nameEl, 'first');
+        $nickVal = directChildText($nameEl, 'nick');
+        $lastVal = directChildText($nameEl, 'last');
+        if ($firstVal !== null && $nickVal !== null && $lastVal !== null) {
+            $first = $firstVal;
+            $nick = $nickVal;
+            $last = $lastVal;
+        }
+    }
+
+    $kind = directChildText($pawn, 'kindDef');
+    $gender = directChildText($pawn, 'gender');
+    $faction = directChildText($pawn, 'faction');
+
+    $storyEl = directChildElement($pawn, 'story');
+    $childhood = $storyEl !== null
+        ? directChildText($storyEl, 'childhood')
+        : directChildText($pawn, 'childhood');
+    $adulthood = $storyEl !== null
+        ? directChildText($storyEl, 'adulthood')
+        : directChildText($pawn, 'adulthood');
+
+    $ageTrackerEl = directChildElement($pawn, 'ageTracker');
+    $ageTicks = $ageTrackerEl !== null
+        ? directChildText($ageTrackerEl, 'ageBiologicalTicks')
+        : directChildText($pawn, 'ageBiologicalTicks');
+    $ageYears = null;
+    if ($ageTicks !== null && is_numeric(trim($ageTicks))) {
+        $ageYears = ((int) trim($ageTicks)) / 3_600_000.0;
+    }
+
+    return [
+        'first' => $first,
+        'nick' => $nick,
+        'last' => $last,
+        'kind' => $kind,
+        'gender' => $gender,
+        'childhood' => $childhood,
+        'adulthood' => $adulthood,
+        'age_years' => $ageYears,
+        'faction' => $faction,
+    ];
+}
+
 /**
  * @return list<array{
  *   first: string,
@@ -33,76 +122,37 @@ function usage(int $exitCode = 0): void
  */
 function extractPawns(string $text): array
 {
-    $parts = explode('<li Class="Pawn">', $text);
-    array_shift($parts); // drop preamble before first pawn
+    if (trim($text) === '') {
+        return [];
+    }
+
+    $prevUseErrors = libxml_use_internal_errors(true);
+    libxml_clear_errors();
 
     $pawns = [];
-    foreach ($parts as $part) {
-        $sliceName = substr($part, 0, 3000);
-        $sliceGender = substr($part, 0, 2000);
-        $sliceFaction = substr($part, 0, 1500);
-        $sliceBackstory = substr($part, 0, 8000);
-        $sliceAge = substr($part, 0, 5000);
-
-        $first = '?';
-        $nick = '?';
-        $last = '?';
-        if (preg_match(
-            '/<name Class="NameTriple">\s*'
-            . '<first>([^<]*)<\/first>\s*'
-            . '<nick>([^<]*)<\/nick>\s*'
-            . '<last>([^<]*)<\/last>/s',
-            $sliceName,
-            $m
-        )) {
-            $first = $m[1];
-            $nick = $m[2];
-            $last = $m[3];
+    $reader = new XMLReader();
+    try {
+        if (!$reader->XML($text, null, LIBXML_PARSEHUGE | LIBXML_NONET)) {
+            return [];
         }
 
-        $kind = null;
-        if (preg_match('/<kindDef>([^<]*)<\/kindDef>/', $sliceName, $m)) {
-            $kind = $m[1];
-        }
-
-        $gender = null;
-        if (preg_match('/<gender>([^<]*)<\/gender>/', $sliceGender, $m)) {
-            $gender = $m[1];
-        }
-
-        $childhood = null;
-        if (preg_match('/<childhood>([^<]*)<\/childhood>/', $sliceBackstory, $m)) {
-            $childhood = $m[1];
-        }
-
-        $adulthood = null;
-        if (preg_match('/<adulthood>([^<]*)<\/adulthood>/', $sliceBackstory, $m)) {
-            $adulthood = $m[1];
-        }
-
-        $ageYears = null;
-        if (preg_match('/<ageBiologicalTicks>([^<]*)<\/ageBiologicalTicks>/', $sliceAge, $m)) {
-            if (is_numeric($m[1])) {
-                $ageYears = ((int) $m[1]) / 3_600_000.0;
+        $doc = new DOMDocument();
+        while ($reader->read()) {
+            if (
+                $reader->nodeType === XMLReader::ELEMENT
+                && $reader->name === 'li'
+                && $reader->getAttribute('Class') === 'Pawn'
+            ) {
+                $node = $reader->expand($doc);
+                if ($node instanceof DOMElement) {
+                    $pawns[] = parsePawnElement($node);
+                }
             }
         }
-
-        $faction = null;
-        if (preg_match('/<faction>([^<]*)<\/faction>/', $sliceFaction, $m)) {
-            $faction = $m[1];
-        }
-
-        $pawns[] = [
-            'first' => $first,
-            'nick' => $nick,
-            'last' => $last,
-            'kind' => $kind,
-            'gender' => $gender,
-            'childhood' => $childhood,
-            'adulthood' => $adulthood,
-            'age_years' => $ageYears,
-            'faction' => $faction,
-        ];
+    } finally {
+        $reader->close();
+        libxml_clear_errors();
+        libxml_use_internal_errors($prevUseErrors);
     }
 
     return $pawns;

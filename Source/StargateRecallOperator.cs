@@ -79,7 +79,10 @@ namespace BetterRimworlds.Stargate
                     {
                         // Log.Warning("1");
                         hasTransmittedPawns = true;
-                        PreparePawnForRematerialization(pawn, originalTimelineTicks, offworldEvent);
+                        foreach (Pawn traveler in StargateBuffer.PawnsInTransit(new[] { pawn }))
+                        {
+                            PreparePawnForRematerialization(traveler, originalTimelineTicks, offworldEvent);
+                        }
                     }
 
                     // Log.Warning("18");
@@ -126,11 +129,6 @@ namespace BetterRimworlds.Stargate
             inboundBuffer.Clear();
         }
 
-        /// <summary>
-        /// Returns a Thing that could not be placed back to the owning buffer so a failed
-        /// Recall keeps it instead of silently dropping it. The buffer is scribed with the
-        /// map, so the Thing survives save/load and can be recalled again later.
-        /// </summary>
         private void ReturnToBuffer(Thing thing)
         {
             if (thing == null)

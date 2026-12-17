@@ -160,7 +160,9 @@ def extract(path: Path) -> dict[str, str]:
         raise RuntimeError(f"Path is neither a file nor a directory: {path}")
     out: dict[str, str] = {}
     for xml_path in sorted(path.glob("*.xml")):
-        out.update(extract_from_file(xml_path))
+        for def_name, desc in extract_from_file(xml_path).items():
+            if desc or def_name not in out:
+                out[def_name] = desc
     return out
 
 

@@ -177,7 +177,7 @@ namespace BetterRimworlds.Stargate
             Log.Message("Total Storaged Mass: " + this.storedMass + " kg");
             this.SetRequiredStargatePower();
 
-            if (item is Pawn pawnInBuffer)
+            foreach (Pawn pawnInBuffer in PawnsInTransit(new[] { item }))
             {
                 GateTravelerImplant implant = StargatePawnService.AttachGateTravelerImplant(pawnInBuffer);
 
@@ -196,26 +196,33 @@ namespace BetterRimworlds.Stargate
 
         public void TransmitContents()
         {
+            List<Pawn> outboundPawns = PawnsInTransit(this.InnerListForReading).ToList();
             var knownPawns = StargateRelationshipService.BuildLookup().Values
-                .Concat(this.InnerListForReading.OfType<Pawn>()).ToList();
-            List<Pawn> retained = this.InnerListForReading.OfType<Pawn>()
+                .Concat(outboundPawns).ToList();
+            List<Pawn> retained = outboundPawns
                 .Where(pawn => StargateOffworldTravelers.ShouldRetain(pawn, knownPawns)).ToList();
+            foreach (Pawn pawn in retained.Where(pawn => string.IsNullOrEmpty(StargateTravelIdentity.GetTravelerId(pawn))))
+            {
+                StargatePawnService.AttachGateTravelerImplant(pawn)?.CaptureRelationships();
+            }
+
             StargateOffworldTravelers.Current.PublishDeparture(retained, () =>
             {
                 // Validate the complete retention batch before publishing any copy.
-                this.PreparePawnsForStargateSerialization();
+                this.LogSerializedResearch(outboundPawns);
                 SaveThings.save(this.InnerListForReading, this.StargateBufferFilePath);
             });
+
+            // The transfer file still holds carried pawns inside their carriers.
+            // Detach them only on the origin side, so each can return independently.
+            for (int i = retained.Count - 1; i >= 0; --i)
+            {
+                StargateOffworldTravelers.Current.Retain(retained[i]);
+            }
 
             for (int a = this.InnerListForReading.Count - 1; a >= 0; --a)
             {
                 var thing = this.InnerListForReading[a];
-
-                if (thing is Pawn traveler && retained.Contains(traveler))
-                {
-                    StargateOffworldTravelers.Current.Retain(traveler);
-                    continue;
-                }
 
                 if (thing.Destroyed == false)
                 {
@@ -262,15 +269,21 @@ namespace BetterRimworlds.Stargate
             this.SetRequiredStargatePower();
         }
 
-        private void PreparePawnsForStargateSerialization()
+        internal static IEnumerable<Pawn> PawnsInTransit(IEnumerable<Thing> things)
         {
-            foreach (Thing thing in this.InnerListForReading)
+            foreach (Pawn root in things.OfType<Pawn>())
             {
-                if (thing is not Pawn pawn)
+                for (Pawn pawn = root; pawn != null; pawn = pawn.carryTracker?.CarriedThing as Pawn)
                 {
-                    continue;
+                    yield return pawn;
                 }
+            }
+        }
 
+        private void LogSerializedResearch(IEnumerable<Pawn> pawns)
+        {
+            foreach (Pawn pawn in pawns)
+            {
                 if (pawn.RaceProps?.Humanlike != true)
                 {
                     continue;
@@ -325,7 +338,7 @@ namespace BetterRimworlds.Stargate
             );
             originalTimelineTicks = loadResponse.Item1;
 
-            List<Pawn> inboundPawns = inboundBuffer.OfType<Pawn>().ToList();
+            List<Pawn> inboundPawns = PawnsInTransit(inboundBuffer).ToList();
 
             StargateOffworldTravelers.Current?.Reconcile(inboundPawns);
 

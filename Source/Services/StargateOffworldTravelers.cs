@@ -82,8 +82,24 @@ namespace BetterRimworlds.Stargate.Services
 
         internal static void ValidateInboundDocument(XmlDocument document)
         {
-            ValidateInboundIdentities(document.SelectNodes("/*/things/li/healthTracker/hediffSet/hediffs/li/travelerId")
-                .Cast<XmlNode>().Select(node => node.InnerText));
+            ValidateInboundIdentities(document.SelectNodes("/*/things/li")
+                .Cast<XmlNode>().SelectMany(ReadTravelerIds));
+        }
+
+        private static IEnumerable<string> ReadTravelerIds(XmlNode thing)
+        {
+            foreach (XmlNode identity in thing.SelectNodes("healthTracker/hediffSet/hediffs/li/travelerId"))
+            {
+                yield return identity.InnerText;
+            }
+
+            foreach (XmlNode carried in thing.SelectNodes("carryTracker/innerContainer/innerList/li"))
+            {
+                foreach (string identity in ReadTravelerIds(carried))
+                {
+                    yield return identity;
+                }
+            }
         }
 
         private static void ValidateInboundIdentities(IEnumerable<string> identities)

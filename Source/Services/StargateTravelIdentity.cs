@@ -42,12 +42,6 @@ namespace BetterRimworlds.Stargate.Services
                 .FirstOrDefault();
         }
 
-        /// <summary>
-        /// The normal Stargate departure path destroys the outbound object,
-        /// leaving a world-pawn record with the same ThingID and the same
-        /// traveller ID as the copy written to Stargate.xml. That pair is the
-        /// only thing this method is intended to recognise.
-        /// </summary>
         internal static bool SameDepartureCopy(Pawn incoming, Pawn existing)
         {
             if (incoming == null || existing == null || ReferenceEquals(incoming, existing))
